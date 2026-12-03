@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import argparse
-from datetime import date, datetime, timezone
+from datetime import date
 
 from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, SparkSession, Window
 from pyspark.sql import functions as F
 
-from dq.framework import DQCheckResult, enforce_dq_gate, write_audit_results
+from dq.checks import check_scd2_no_overlaps, check_unique_key
+from dq.framework import enforce_dq_gate, write_audit_results
 from spark_jobs.bronze.ingest_hr import EMPLOYEES_RAW_SCHEMA
 from spark_jobs.common.spark_session import get_lakehouse_root, get_spark_session, join_path
 
@@ -102,30 +103,16 @@ def run(
     valid = rows.where(F.size("dq_reasons") == 0).select("employee.*")
     history = build_history(valid, horizon).cache()
     try:
-        timeline = Window.partitionBy("emp_id").orderBy("valid_from")
-        checks = history.withColumn("_next", F.lead("valid_from").over(timeline))
-        overlap = F.col("_next").isNotNull() & (
-            F.col("valid_to").isNull() | (F.col("valid_to") > F.col("_next"))
-        )
-        stats = checks.agg(
-            F.count("*").alias("total"),
-            (F.count("*") - F.countDistinct("emp_id", "valid_from")).alias("duplicate_keys"),
-            F.count(F.when(overlap, 1)).alias("overlapping_intervals"),
-        ).first()
+        scope = {
+            "run_id": run_id or f"manual-{batch_date}",
+            "batch_date": requested,
+            "layer": "silver",
+            "table_name": table,
+            "severity": "ERROR",
+        }
         results = [
-            DQCheckResult(
-                run_id=run_id or f"manual-{batch_date}",
-                batch_date=requested,
-                layer="silver",
-                table_name=table,
-                check_name=name,
-                severity="ERROR",
-                status="FAIL" if stats[name] else "PASS",
-                failed_count=stats[name],
-                total_count=stats.total,
-                checked_at=datetime.now(timezone.utc),
-            )
-            for name in ("duplicate_keys", "overlapping_intervals")
+            check_unique_key(history, ["emp_id", "valid_from"], **scope),
+            check_scd2_no_overlaps(history, **scope),
         ]
         write_audit_results(spark, results, join_path(root, "dq", "dq_audit_results"))
         enforce_dq_gate(results)
@@ -133,7 +120,7 @@ def run(
         rejected.write.format("delta").mode("overwrite").partitionBy("_batch_date").save(
             join_path(root, "silver_quarantine", "employees")
         )
-        if not stats.total:
+        if not results[0].total_count:
             raise ValueError("No valid employee snapshots to publish")
         history.write.format("delta").mode("overwrite").save(output)
     finally:

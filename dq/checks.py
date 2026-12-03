@@ -1,8 +1,8 @@
-"""Student Data Quality check skeletons.
+"""Reusable Data Quality checks (`docs/STUDENT_ASSIGNMENT.md` section 4.3).
 
-TODO: Implement the full Bronze, Silver, and Gold DQ rule suite defined in
-`docs/STUDENT_ASSIGNMENT.md` (Section 4.3) and `docs/SANITY_CHECKS.md`.
-Each function should return a `DQCheckResult` from `dq.framework`.
+Each function returns a `DQCheckResult` from `dq.framework`: PASS when the rule holds,
+otherwise FAIL (severity ERROR, stops the pipeline via `enforce_dq_gate`) or WARN
+(severity WARN, only logged). Persist results with `write_audit_results`.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Sequence
 
-from pyspark.sql import DataFrame
+from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
 
 from dq.framework import DQCheckResult, _parse_batch_date
@@ -88,8 +88,31 @@ def check_non_empty_partition(
     allow_weekends_empty: bool = False,
     severity: str = "ERROR",
 ) -> DQCheckResult:
-    """TODO: Verify mandatory partitions contain >0 rows (accounting for weekend fx_rates)."""
-    raise NotImplementedError("TODO: Implement check_non_empty_partition in dq/checks.py")
+    """Verify the `batch_date` partition of a daily table has at least one row.
+
+    `df` is the whole table (with a `_batch_date` column). Bronze skips a missing landing
+    file without failing, so without this check a missing daily drop would silently show
+    up as "no data" downstream. With `allow_weekends_empty=True` an empty Saturday/Sunday
+    passes (fx_rates is delivered on weekdays only).
+
+    `total_count` is the number of rows in the partition; `failed_count` is 1 when the
+    partition is empty and that is not allowed, otherwise 0.
+    """
+    day = _parse_batch_date(batch_date)
+    row_count = df.filter(F.col("_batch_date") == F.lit(day)).count()
+    empty_allowed = allow_weekends_empty and day.weekday() >= 5  # 5 = Saturday, 6 = Sunday
+    failed = row_count == 0 and not empty_allowed
+    return _result(
+        "non_empty_partition",
+        failed,
+        int(failed),
+        row_count,
+        run_id=run_id,
+        batch_date=batch_date,
+        layer=layer,
+        table_name=table_name,
+        severity=severity,
+    )
 
 
 def check_scd2_no_overlaps(
@@ -101,8 +124,40 @@ def check_scd2_no_overlaps(
     table_name: str = "silver_employees_scd2",
     severity: str = "ERROR",
 ) -> DQCheckResult:
-    """TODO: Verify no overlapping [valid_from, valid_to] intervals per emp_id."""
-    raise NotImplementedError("TODO: Implement check_scd2_no_overlaps in dq/checks.py")
+    """Verify no employee has two SCD2 versions valid at the same time.
+
+    Intervals are half-open `[valid_from, valid_to)`: a version ends on the day the next
+    one starts, so `valid_to == next valid_from` is fine. A version overlaps its successor
+    when its `valid_to` is later than the next `valid_from`, or when it is open-ended
+    (`valid_to IS NULL`) but is not the last version. An overlap would make a point-in-time
+    join (timesheet `work_date` -> hourly rate) match two versions and double-count cost.
+
+    `failed_count` is the number of overlapping versions; `total_count` all versions.
+    """
+    timeline = Window.partitionBy("emp_id").orderBy("valid_from")
+    next_start = F.lead("valid_from").over(timeline)
+    overlaps = next_start.isNotNull() & (
+        F.col("valid_to").isNull() | (F.col("valid_to") > next_start)
+    )
+    stats = (
+        df.select(overlaps.alias("_overlaps"))
+        .agg(
+            F.count("*").alias("total"),
+            F.count(F.when(F.col("_overlaps"), 1)).alias("failed"),
+        )
+        .first()
+    )
+    return _result(
+        "scd2_no_overlaps",
+        stats["failed"] > 0,
+        stats["failed"],
+        stats["total"],
+        run_id=run_id,
+        batch_date=batch_date,
+        layer=layer,
+        table_name=table_name,
+        severity=severity,
+    )
 
 
 def check_zero_null_eur(

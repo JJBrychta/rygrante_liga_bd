@@ -18,9 +18,11 @@ Find leftover template markers any time with:
 ## To do
 
 ### 1. Remaining DQ checks (`dq/checks.py`)
-- [ ] `check_non_empty_partition` (Bronze gate; empty weekend FX is allowed)
-- [ ] `check_scd2_no_overlaps` (Silver HR)
-- [ ] Remove the "TODO: Implement the full ... DQ rule suite" note at the top of the file
+- [x] `check_non_empty_partition` (Bronze gate; empty weekend FX is allowed)
+- [x] `check_scd2_no_overlaps` (Silver HR; now also used by `transform_employees_scd2.py`)
+- [x] Remove the "TODO: Implement the full ... DQ rule suite" note at the top of the file
+- [x] Tests: `tests/test_dq_checks.py`
+- Calling them from the Airflow gates is part of step 4.
 
 ### 2. Gold jobs (`spark_jobs/gold/`), independent of each other, can be built in parallel
 Each file currently raises `NotImplementedError`. Each one also needs a test in `tests/`.
