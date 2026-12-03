@@ -58,7 +58,7 @@ AND (emp.valid_to IS NULL OR ts.work_date < emp.valid_to)
 
 | Dataset | Business Key | Tie-Breaker Ordering Rule | Rationale |
 | :--- | :--- | :--- | :--- |
-| `timesheets` | `ts_id` | <!-- TODO --> | <!-- TODO --> |
+| `timesheets` | `ts_id` | Within the daily batch, prefer hours in (0, 24], then sort ascending by hours, employee, project, work date, source file and ingestion time, with nulls last. | Timesheet IDs are date-specific. Business fields resolve near-duplicates before ingestion metadata. Validate the selected row against the employee version effective on its work date. |
 | `expenses` | `exp_id` | <!-- TODO --> | <!-- TODO --> |
 | `employee_surveys` | `survey_id` | <!-- TODO --> | <!-- TODO --> |
 
@@ -99,6 +99,7 @@ AND (emp.valid_to IS NULL OR ts.work_date < emp.valid_to)
 
 | Layer | Table | Check Name | Severity | Rule / Threshold | Action on Failure |
 | :--- | :--- | :--- | :---: | :--- | :--- |
+| Silver | `silver_timesheets` | `duplicate_rate` | WARN | Extra rows per non-null `ts_id` divided by all raw rows in the batch. The audit stores these as `failed_count` and `total_count`. | Warn when any duplicates occur and continue processing. |
 | Silver | `silver_clients` | `not_null_client_id` | `ERROR` | `client_id IS NOT NULL` (Reference sample) | Fail task |
 | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> |
 
