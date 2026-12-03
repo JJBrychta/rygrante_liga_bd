@@ -129,6 +129,29 @@ ingest-finance: ## Bronze fx_rates + invoices + expenses (daily)
 ingest-crm-surveys: ## Bronze crm_events + employee_surveys (daily)
 	$(INGEST) --jobs crm-surveys
 
+##@ Silver transformation (run the matching ingest first)
+# Same DATE= / FROM= TO= as ingest. Full loads + FX run once (TO), daily jobs day by day.
+
+TRANSFORM := $(COMPOSE) exec -T spark-master /opt/spark/bin/spark-submit \
+	--master spark://spark-master:7077 /opt/workspace/spark_jobs/silver/transform_all.py --from $(FROM) --to $(TO)
+
+.PHONY: transform transform-clients transform-hr transform-surveys transform-finance
+
+transform: ## Run ALL Silver transforms in one Spark session (DATE= or FROM= TO=)
+	$(TRANSFORM) --jobs all
+
+transform-clients: ## Silver clients (full load)
+	$(TRANSFORM) --jobs clients
+
+transform-hr: ## Silver employees SCD2 + timesheets (daily)
+	$(TRANSFORM) --jobs hr
+
+transform-surveys: ## Silver survey responses + answers (daily)
+	$(TRANSFORM) --jobs surveys
+
+transform-finance: ## Silver projects + FX (full) and invoices + expenses (daily)
+	$(TRANSFORM) --jobs finance
+
 LINUX_DIRS := data/landing lakehouse/spark-events logs
 
 .PHONY: install setup dirs data first-run doctor java
