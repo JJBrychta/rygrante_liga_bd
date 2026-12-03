@@ -10,6 +10,7 @@ from spark_jobs.silver import transform_all
 def test_parse_jobs_expands_groups_in_pipeline_order() -> None:
     assert transform_all.parse_jobs("all") == list(transform_all.JOBS)
     assert transform_all.parse_jobs("finance") == ["projects", "fx", "invoices-expenses"]
+    assert transform_all.parse_jobs("crm") == ["clients", "crm-events"]
     assert transform_all.parse_jobs("timesheets, hr, clients") == [
         "clients",
         "employees",

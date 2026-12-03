@@ -15,7 +15,8 @@ Order:
    Forward-fill only looks backwards, so building FX up to the last date gives every
    earlier day the same rates a day-by-day run would.
 2. Daily jobs then run day by day, and within each day in dependency order
-   (`employees` before `timesheets`, which checks hours against the SCD2 history).
+   (`employees` before `timesheets`, which checks hours against the SCD2 history;
+   `crm-events` after `clients`, which it joins).
    This is the same order the daily pipeline produces, so results match.
 """
 
@@ -30,6 +31,7 @@ from pyspark.sql import SparkSession
 
 from spark_jobs.common.spark_session import get_spark_session
 from spark_jobs.silver import (
+    transform_crm_events,
     transform_employees_scd2,
     transform_fx_rates,
     transform_invoices_expenses,
@@ -40,7 +42,7 @@ from spark_jobs.silver import (
 from spark_jobs.silver.transform_clients import transform_clients
 
 # job name -> (is it a daily job?, function(spark, batch_date, lakehouse_root)), in
-# pipeline order. TODO: add `crm-events` once transform_crm_events is implemented.
+# pipeline order. `crm-events` needs `silver_clients`, which runs once before all days.
 JOBS: dict[str, tuple[bool, Callable[..., object]]] = {
     "clients": (False, transform_clients),
     "projects": (False, transform_projects.run),
@@ -48,6 +50,7 @@ JOBS: dict[str, tuple[bool, Callable[..., object]]] = {
     "employees": (True, transform_employees_scd2.run),
     "timesheets": (True, transform_timesheets.run),
     "surveys": (True, transform_surveys.run),
+    "crm-events": (True, transform_crm_events.run),
     "invoices-expenses": (True, transform_invoices_expenses.run),
 }
 
@@ -55,6 +58,7 @@ JOBS: dict[str, tuple[bool, Callable[..., object]]] = {
 GROUPS: dict[str, list[str]] = {
     "finance": ["projects", "fx", "invoices-expenses"],
     "hr": ["employees", "timesheets"],
+    "crm": ["clients", "crm-events"],
 }
 
 

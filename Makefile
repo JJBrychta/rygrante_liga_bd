@@ -131,7 +131,7 @@ ingest-crm-surveys: ## Bronze crm_events + employee_surveys (daily)
 
 TRANSFORM := $(SUBMIT) /opt/workspace/spark_jobs/silver/transform_all.py --from $(FROM) --to $(TO)
 
-.PHONY: transform transform-clients transform-hr transform-surveys transform-finance
+.PHONY: transform transform-clients transform-hr transform-surveys transform-crm transform-finance
 
 transform: ## Run ALL Silver transforms in one Spark session (DATE= or FROM= TO=)
 	$(TRANSFORM) --jobs all
@@ -144,6 +144,9 @@ transform-hr: ## Silver employees SCD2 + timesheets (daily)
 
 transform-surveys: ## Silver survey responses + answers (daily)
 	$(TRANSFORM) --jobs surveys
+
+transform-crm: ## Silver clients (full) + crm_events (daily, broadcast join for skew)
+	$(TRANSFORM) --jobs crm
 
 transform-finance: ## Silver projects + FX (full) and invoices + expenses (daily)
 	$(TRANSFORM) --jobs finance
