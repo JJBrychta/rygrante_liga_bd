@@ -48,7 +48,7 @@ $Targets = [ordered]@{
     "ci-fast"   = "Run only lint + tests (quick pre-push check)"
     "lint"      = "Job lint-and-uv: uv lock, Ruff lint/format, script + Compose syntax"
     "fix"       = "Auto-fix Ruff lint issues and reformat code"
-    "test"      = "Job unit-tests: pytest inside the Spark container (no local Java needed)"
+    "test"      = "Ruff format check, then pytest inside the Spark container (no local Java needed)"
     "test-host" = "Job unit-tests exactly like CI (needs Java 17 on your machine)"
     "gitleaks"  = "Job gitleaks: scan committed Git history for secrets"
     "semgrep"   = "Job semgrep: static security analysis"
@@ -92,7 +92,10 @@ function Invoke-Lint {
     Ok "lint-and-uv passed"
 }
 
-function Invoke-Test { Run docker compose run --rm spark-master pytest -v }
+function Invoke-Test {
+    Run uv run ruff format --check .
+    Run docker compose run --rm spark-master pytest -v
+}
 
 function Invoke-Gitleaks {
     Run docker run --rm -v "${Repo}:/repo" "zricethezav/gitleaks:$GitleaksVersion" `
