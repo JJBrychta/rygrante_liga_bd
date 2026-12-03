@@ -55,7 +55,8 @@ fix: ## Auto-fix Ruff lint issues and reformat code
 	uv run ruff check --fix .
 	uv run ruff format .
 
-test: ## Job unit-tests: pytest inside the Spark container (no local Java needed)
+test: ## Ruff format check, then pytest inside the Spark container (no local Java needed)
+	uv run ruff format --check .
 	$(COMPOSE) run --rm spark-master pytest -v
 
 test-host: ## Job unit-tests exactly like CI (needs Java 17 on your machine)
