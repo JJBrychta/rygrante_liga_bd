@@ -40,19 +40,15 @@ flowchart LR
 
 ## 3. SCD Type 2 Design (`silver_employees_scd2`)
 
-<!-- TODO: Document your SCD Type 2 design in detail:
-1. Interval convention: Closed `[valid_from, valid_to]` vs. Half-open `[valid_from, valid_to)` and what sentinel value (e.g. `9999-12-31` or `NULL`) is used for `is_current = true`.
-2. Tracked attributes (`department`, `role`, `hourly_rate_eur`, `is_active`, `termination_date`, `churn_type`).
-3. How consecutive snapshots without attribute changes are collapsed or skipped.
-4. Exact point-in-time join predicate used in `gold_project_profitability` when joining `silver_timesheets` on `work_date`.
--->
+Validity uses half-open intervals `[valid_from, valid_to)`. The first observed snapshot starts an employee's history. A change in department, role, hourly rate, active status, termination date, or churn type opens a version on that snapshot date and closes the previous version. Consecutive identical tracked states collapse into one row carrying the opening snapshot's attributes. The latest version has `valid_to IS NULL` and `is_current = true`, including for departed employees.
 
-- **Interval Convention:** <!-- TODO: Closed or Half-open -->
-- **Open-End Sentinel:** <!-- TODO: e.g. 9999-12-31 or NULL -->
-- **Point-in-Time Join Condition:**
-  ```sql
-  -- TODO: Paste your exact SQL / PySpark join predicate between silver_timesheets and silver_employees_scd2
-  ```
+Each run rebuilds from Bronze through the later of the requested date and the published `_processed_through` date. This preserves subsequent history on backfills, including days with no changes. Invalid snapshots and ambiguous duplicate employee/day keys go to `silver_quarantine/employees` with their original payload and reasons. A point-in-time labor cost join uses:
+
+```sql
+ts.emp_id = emp.emp_id
+AND ts.work_date >= emp.valid_from
+AND (emp.valid_to IS NULL OR ts.work_date < emp.valid_to)
+```
 
 ---
 
