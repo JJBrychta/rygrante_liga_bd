@@ -100,26 +100,35 @@ logs: ## Follow logs (all services, or one: make logs s=airflow-webserver)
 DATE ?=
 FROM ?= $(or $(DATE),2026-01-01)
 TO   ?= $(or $(DATE),2026-01-14)
-INGEST := $(COMPOSE) exec -T spark-master /opt/spark/bin/spark-submit \
-	--master spark://spark-master:7077 /opt/workspace/spark_jobs/bronze/ingest_all.py \
-	--from $(FROM) --to $(TO)
+# Every date from FROM to TO (inclusive), as YYYY-MM-DD.
+DATES = $(shell python3 -c "import datetime as d; a=d.date.fromisoformat('$(FROM)'); b=d.date.fromisoformat('$(TO)'); print(' '.join(str(a+d.timedelta(n)) for n in range((b-a).days+1)))")
+
+# Run one Bronze script: $(call submit,<script name>,<batch date>)
+SUBMIT = $(COMPOSE) exec -T spark-master /opt/spark/bin/spark-submit \
+	--master spark://spark-master:7077 /opt/workspace/spark_jobs/bronze/$(1).py \
+	--batch-date $(2)
+
+# Full loads run once, for the last date (TO).
+full_load = $(call SUBMIT,$(1),$(TO))
+# Daily jobs run once per date; stop at the first failing day.
+daily = set -e; for d in $(DATES); do echo "[ingest] $(1) batch_date=$$d"; \
+	$(call SUBMIT,$(1),$$d); done
 
 .PHONY: ingest ingest-clients ingest-reference ingest-hr ingest-finance ingest-crm-surveys
 
-ingest: ## Run ALL Bronze ingests in one Spark session (DATE= or FROM= TO=)
-	$(INGEST) --jobs all
+ingest: ingest-clients ingest-reference ingest-hr ingest-finance ingest-crm-surveys ## Run all 5 Bronze ingest scripts (DATE= or FROM= TO=)
 
 ingest-clients: ## Bronze clients (full load)
-	$(INGEST) --jobs clients
+	$(call full_load,ingest_clients)
 
 ingest-reference: ## Bronze projects + survey_questions (full load)
-	$(INGEST) --jobs reference
+	$(call full_load,ingest_reference)
 
 ingest-hr: ## Bronze employees + timesheets (daily)
-	$(INGEST) --jobs hr
+	@$(call daily,ingest_hr)
 
 ingest-finance: ## Bronze fx_rates + invoices + expenses (daily)
-	$(INGEST) --jobs finance
+	@$(call daily,ingest_finance)
 
 ingest-crm-surveys: ## Bronze crm_events + employee_surveys (daily)
-	$(INGEST) --jobs crm-surveys
+	@$(call daily,ingest_crm_surveys)
