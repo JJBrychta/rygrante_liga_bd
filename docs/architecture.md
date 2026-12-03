@@ -68,28 +68,34 @@ AND (emp.valid_to IS NULL OR ts.work_date < emp.valid_to)
 
 `VIP_CORP_001` accounts for roughly **45%** of all `crm_events` rows, causing severe skew during distributed joins/aggregations against `silver_clients`.
 
-<!-- TODO: Document:
-1. Baseline skewed run behavior (what went wrong / long tail task durations).
-2. Skew mitigation technique implemented (e.g., Broadcast Join, Spark AQE skew join, or Key Salting — explain why and include Spark configs/salting factor).
-3. Before vs. After metrics from the Spark UI / Spark History Server (`http://localhost:18080`).
-4. Embed or link Spark UI screenshots saved under `docs/images/` (do not commit huge binaries if avoidable; keep compressed PNGs small).
--->
+**Job:** `spark_jobs/silver/transform_crm_events.py` joins every event to `silver_clients` (to add `client_name`, `client_tier`). Measured on batch `2026-01-14` (3,161 events, 1,434 = 45.4% from `VIP_CORP_001`), Spark 3.5.5 standalone, `spark.sql.shuffle.partitions = 8`. Both runs are kept in the History Server (`app-20261203130251-0049` = baseline, `app-20261203130348-0050` = optimized).
+
+1. **Baseline (skewed).** Run with `--join-strategy shuffle`: `spark.sql.autoBroadcastJoinThreshold = -1`, `spark.sql.adaptive.enabled = false`, join hint `merge`. Spark plans a `SortMergeJoin`, so both sides are hash-partitioned on `client_id`. Every `VIP_CORP_001` row hashes to the same partition: in the join stage (stage 18) task 4 reads **1,675 rows / 164.8 KiB** while the median task reads **263 rows / 27.2 KiB** (6.4× more rows). On the full 200-day dataset that one task would grow to ~45% of all events while the other 7 tasks sit idle: a classic long-tail straggler.
+2. **Mitigation: Broadcast Hash Join (default, `--join-strategy broadcast`).** `silver_clients` is a small dimension (hundreds of rows, a few KiB), so the job wraps it in `F.broadcast(...)`. Each executor gets a full copy and joins its own slice of events locally: there is **no shuffle on `client_id` at all**, so the hot key can never pile up in one task. AQE stays on (`spark.sql.adaptive.enabled = true`, `spark.sql.adaptive.skewJoin.enabled = true`) as a safety net for the remaining shuffle (the `event_id` dedup window), which AQE coalesced into 1 partition because the batch is tiny. Broadcast was chosen over key salting because the dimension is tiny (salting would add a replicate-and-explode step for no gain) and over AQE skew join alone because AQE still shuffles the big side first.
+3. **Before vs. after:** see the table. The plans confirm the change: baseline SQL plan contains `SortMergeJoin`, optimized contains `BroadcastExchange` + `BroadcastHashJoin` under `AdaptiveSparkPlan`.
+4. **Caveat:** one daily batch is only ~3k rows, so wall-clock differences are small and partly JVM warm-up (in the baseline the two slowest tasks, 0.9 s, are the first ones launched, not the VIP task). The skew evidence is the **row/byte distribution per task**, which grows linearly with data volume.
 
 ### Before vs. After Skew Mitigation Metrics
 
 | Metric | Unoptimized (Skewed Shuffle Join) | Optimized (Your Strategy) |
 | :--- | :---: | :---: |
-| **Strategy / Config** | Sort-Merge Join (default) | <!-- TODO --> |
-| **Stage Duration** | <!-- TODO --> | <!-- TODO --> |
-| **Max Task Duration vs. Median** | <!-- TODO --> | <!-- TODO --> |
-| **Max Shuffle Read Size per Task** | <!-- TODO --> | <!-- TODO --> |
-| **Spill (Memory / Disk)** | <!-- TODO --> | <!-- TODO --> |
+| **Strategy / Config** | Sort-Merge Join (default) — broadcast off (`autoBroadcastJoinThreshold=-1`), AQE off | Broadcast Hash Join (`F.broadcast(silver_clients)`), AQE + `skewJoin.enabled` on |
+| **Stage Duration** | Join stage 18: 2.9 s (8 tasks) + dedup stage 16: 0.7 s; whole Silver write query: 3.5 s | Dedup + join stage 27: 1.4 s (1 task); whole Silver write query: 2.9 s |
+| **Max Task Duration vs. Median** | 0.9 s vs. 0.2 s (4.7×) | 1.4 s vs. 1.4 s (1 task after AQE coalescing, 1.0×) |
+| **Max Shuffle Read Size per Task** | 164.8 KiB / 1,675 rows vs. median 27.2 KiB / 263 rows (VIP partition, 6.4× rows) | No `client_id` shuffle; only the `event_id` dedup shuffle: 327.5 KiB / 3,161 rows in 1 coalesced task |
+| **Spill (Memory / Disk)** | 0 B / 0 B | 0 B / 0 B |
 
 ### Spark UI Screenshots
 
-<!-- TODO: Add screenshots showing stage task summary / event timeline before and after optimization. -->
-- **Baseline (Skewed):** `<!-- TODO: add screenshot link -->`
-- **Optimized:** `<!-- TODO: add screenshot link -->`
+- **Baseline (Skewed):** [docs/images/skew_baseline_stage.png](images/skew_baseline_stage.png) — stage 18, task 4 reads 1,675 rows vs. median 263.
+- **Optimized:** [docs/images/skew_broadcast_stage.png](images/skew_broadcast_stage.png) — stage 27, no `client_id` exchange; the broadcast join runs inside the stage.
+
+Reproduce:
+
+```bash
+docker compose exec -T spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 /opt/workspace/spark_jobs/silver/transform_crm_events.py --batch-date 2026-01-14 --join-strategy shuffle
+docker compose exec -T spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 /opt/workspace/spark_jobs/silver/transform_crm_events.py --batch-date 2026-01-14
+```
 
 ---
 
