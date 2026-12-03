@@ -96,10 +96,14 @@ def run(
     resolved_landing = get_landing_root(landing_root)
     resolved_lakehouse = get_lakehouse_root(lakehouse_root)
 
+    fx_reader = spark.read.option("multiLine", "true").schema(FX_RATES_RAW_SCHEMA)
+    invoices_reader = spark.read.schema(INVOICES_RAW_SCHEMA)
+    expenses_reader = spark.read.option("header", "true").schema(EXPENSES_RAW_SCHEMA)
+
     sources = [
-        ("fx_rates", "part-000.json", spark.read.option("multiLine", "true").schema(FX_RATES_RAW_SCHEMA).json),
-        ("invoices", "part-000.jsonl", spark.read.schema(INVOICES_RAW_SCHEMA).json),
-        ("expenses", "part-000.csv", spark.read.option("header", "true").schema(EXPENSES_RAW_SCHEMA).csv),
+        ("fx_rates", "part-000.json", fx_reader.json),
+        ("invoices", "part-000.jsonl", invoices_reader.json),
+        ("expenses", "part-000.csv", expenses_reader.csv),
     ]
 
     for table_name, file_name, read in sources:
