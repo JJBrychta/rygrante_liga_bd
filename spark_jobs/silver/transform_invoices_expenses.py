@@ -282,30 +282,41 @@ def run(
     expenses_df, expenses_quarantine, expenses_valid = transform_expenses(
         _read_bronze_day(spark, path("bronze", "expenses"), batch_date), fx_to_eur
     )
-    for df in (invoices_df, invoices_quarantine, expenses_df, expenses_quarantine):
+    cached = (invoices_df, invoices_quarantine, expenses_df, expenses_quarantine)
+    for df in cached:
         df.cache()
 
-    scope = {"run_id": resolved_run_id, "batch_date": batch_date, "layer": "silver"}
-    invoices_scope = {**scope, "table_name": "silver_invoices"}
-    expenses_scope = {**scope, "table_name": "silver_expenses"}
-    results = [
-        check_zero_null_eur(invoices_df, "amount_eur", **invoices_scope),
-        check_unique_key(invoices_df, ["inv_id"], **invoices_scope),
-        check_quarantine_ratio(invoices_df.count(), invoices_quarantine.count(), **invoices_scope),
-        check_zero_null_eur(expenses_df, "amount_eur", **expenses_scope),
-        check_unique_key(expenses_df, ["exp_id"], **expenses_scope),
-        check_quarantine_ratio(expenses_df.count(), expenses_quarantine.count(), **expenses_scope),
-        check_duplicate_rate(
-            expenses_valid.count(), expenses_df.count(), max_ratio=0.10, **expenses_scope
-        ),
-    ]
-    write_audit_results(spark, results, path("dq", "dq_audit_results"))
-    enforce_dq_gate(results)  # raises before writing, so a failing batch never lands
+    # try/finally: release the cache even when the DQ gate fails, so a long backfill in
+    # one shared Spark session (`transform_all`) does not keep every day in memory.
+    try:
+        scope = {"run_id": resolved_run_id, "batch_date": batch_date, "layer": "silver"}
+        invoices_scope = {**scope, "table_name": "silver_invoices"}
+        expenses_scope = {**scope, "table_name": "silver_expenses"}
+        results = [
+            check_zero_null_eur(invoices_df, "amount_eur", **invoices_scope),
+            check_unique_key(invoices_df, ["inv_id"], **invoices_scope),
+            check_quarantine_ratio(
+                invoices_df.count(), invoices_quarantine.count(), **invoices_scope
+            ),
+            check_zero_null_eur(expenses_df, "amount_eur", **expenses_scope),
+            check_unique_key(expenses_df, ["exp_id"], **expenses_scope),
+            check_quarantine_ratio(
+                expenses_df.count(), expenses_quarantine.count(), **expenses_scope
+            ),
+            check_duplicate_rate(
+                expenses_valid.count(), expenses_df.count(), max_ratio=0.10, **expenses_scope
+            ),
+        ]
+        write_audit_results(spark, results, path("dq", "dq_audit_results"))
+        enforce_dq_gate(results)  # raises before writing, so a failing batch never lands
 
-    _write_partition(invoices_df, path("silver", "silver_invoices"), batch_date)
-    _write_partition(invoices_quarantine, path("silver_quarantine", "invoices"), batch_date)
-    _write_partition(expenses_df, path("silver", "silver_expenses"), batch_date)
-    _write_partition(expenses_quarantine, path("silver_quarantine", "expenses"), batch_date)
+        _write_partition(invoices_df, path("silver", "silver_invoices"), batch_date)
+        _write_partition(invoices_quarantine, path("silver_quarantine", "invoices"), batch_date)
+        _write_partition(expenses_df, path("silver", "silver_expenses"), batch_date)
+        _write_partition(expenses_quarantine, path("silver_quarantine", "expenses"), batch_date)
+    finally:
+        for df in cached:
+            df.unpersist()
 
     return {
         "silver_invoices": invoices_df,

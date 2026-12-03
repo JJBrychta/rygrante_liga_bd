@@ -96,40 +96,57 @@ logs: ## Follow logs (all services, or one: make logs s=airflow-webserver)
 ##@ Bronze ingestion (stack must be up: make up)
 # One day:   make ingest DATE=2026-01-05
 # A range:   make ingest-finance FROM=2026-01-01 TO=2026-01-14
-# No dates:  days 1-14 (the SANITY_CHECKS slice). Full 200 days: FROM=2026-01-01 TO=2026-07-19
+# No dates:  days 1-14. Full 200 days: FROM=2026-01-01 TO=2026-07-19
+# Each target starts ONE Spark session and loops over the dates inside it (fast backfills).
 
 DATE ?=
 FROM ?= $(or $(DATE),2026-01-01)
 TO   ?= $(or $(DATE),2026-01-14)
-# Every date from FROM to TO (inclusive), as YYYY-MM-DD.
-DATES = $(shell python3 -c "import datetime as d; a=d.date.fromisoformat('$(FROM)'); b=d.date.fromisoformat('$(TO)'); print(' '.join(str(a+d.timedelta(n)) for n in range((b-a).days+1)))")
-
-# Run one Bronze script: $(call submit,<script name>,<batch date>)
-SUBMIT = $(COMPOSE) exec -T spark-master /opt/spark/bin/spark-submit \
-	--master spark://spark-master:7077 /opt/workspace/spark_jobs/bronze/$(1).py \
-	--batch-date $(2)
-
-# Full loads run once, for the last date (TO).
-full_load = $(call SUBMIT,$(1),$(TO))
-# Daily jobs run once per date; stop at the first failing day.
-daily = set -e; for d in $(DATES); do echo "[ingest] $(1) batch_date=$$d"; \
-	$(call SUBMIT,$(1),$$d); done
+SUBMIT := $(COMPOSE) exec -T spark-master /opt/spark/bin/spark-submit \
+	--master spark://spark-master:7077
+INGEST := $(SUBMIT) /opt/workspace/spark_jobs/bronze/ingest_all.py --from $(FROM) --to $(TO)
 
 .PHONY: ingest ingest-clients ingest-reference ingest-hr ingest-finance ingest-crm-surveys
 
-ingest: ingest-clients ingest-reference ingest-hr ingest-finance ingest-crm-surveys ## Run all 5 Bronze ingest scripts (DATE= or FROM= TO=)
+ingest: ## Run ALL Bronze ingests in one Spark session (DATE= or FROM= TO=)
+	$(INGEST) --jobs all
 
 ingest-clients: ## Bronze clients (full load)
-	$(call full_load,ingest_clients)
+	$(INGEST) --jobs clients
 
 ingest-reference: ## Bronze projects + survey_questions (full load)
-	$(call full_load,ingest_reference)
+	$(INGEST) --jobs reference
 
 ingest-hr: ## Bronze employees + timesheets (daily)
-	@$(call daily,ingest_hr)
+	$(INGEST) --jobs hr
 
 ingest-finance: ## Bronze fx_rates + invoices + expenses (daily)
-	@$(call daily,ingest_finance)
+	$(INGEST) --jobs finance
 
 ingest-crm-surveys: ## Bronze crm_events + employee_surveys (daily)
-	@$(call daily,ingest_crm_surveys)
+	$(INGEST) --jobs crm-surveys
+
+##@ Silver transformation (run the matching ingest first)
+# Same DATE= / FROM= TO= as ingest. Full loads + FX run once (TO), daily jobs day by day.
+
+TRANSFORM := $(SUBMIT) /opt/workspace/spark_jobs/silver/transform_all.py --from $(FROM) --to $(TO)
+
+.PHONY: transform transform-clients transform-hr transform-surveys transform-crm transform-finance
+
+transform: ## Run ALL Silver transforms in one Spark session (DATE= or FROM= TO=)
+	$(TRANSFORM) --jobs all
+
+transform-clients: ## Silver clients (full load)
+	$(TRANSFORM) --jobs clients
+
+transform-hr: ## Silver employees SCD2 + timesheets (daily)
+	$(TRANSFORM) --jobs hr
+
+transform-surveys: ## Silver survey responses + answers (daily)
+	$(TRANSFORM) --jobs surveys
+
+transform-crm: ## Silver clients (full) + crm_events (daily, broadcast join for skew)
+	$(TRANSFORM) --jobs crm
+
+transform-finance: ## Silver projects + FX (full) and invoices + expenses (daily)
+	$(TRANSFORM) --jobs finance
