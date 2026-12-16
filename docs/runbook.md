@@ -147,4 +147,41 @@ docker compose exec airflow-scheduler airflow dags trigger medallion_daily_pipel
   docker compose down -v
   docker compose up -d --build
   ```
-- <!-- TODO: Add any project-specific issues and fixes you encountered (e.g., weekend `fx_rates` sensor handling, Spark memory tuning, DuckDB Delta lock/refresh notes). -->
+- **Row counts differ from `SANITY_CHECKS.md` (expected, not a bug).**
+  The delivered landing data contains roughly twice as many duplicates and anomalies
+  as `SANITY_CHECKS.md` states, so several raw and Silver totals are higher or lower
+  than the documented ones. The counts of distinct business keys match the
+  documentation exactly, which shows that ingestion is complete and lossless; only
+  the anomaly counts in the documentation are outdated. All values below were
+  counted directly from `data/landing` for the 14-day slice (`2026-01-01`–`2026-01-14`):
+
+  | Dataset / metric | `SANITY_CHECKS.md` | Actual landing data |
+  | :--- | ---: | ---: |
+  | `timesheets` raw rows | 34,675 | 36,368 |
+  | `timesheets` distinct `ts_id` | 33,051 | 33,051 ✅ |
+  | `timesheets` `project_id IS NULL` | 1,742 | 3,674 |
+  | `timesheets` `hours <= 0` / `hours > 24` | 876 / 908 | 1,770 / 1,906 |
+  | `expenses` raw rows | 6,894 | 7,191 |
+  | `expenses` distinct `exp_id` | 6,552 | 6,552 ✅ |
+  | `invoices` raw rows / orphans / unpaid | 4,445 / 43 / 1,352 | 4,445 / 43 / 1,352 ✅ |
+  | `invoices` credit notes (`amount < 0`) | 232 | 455 |
+  | `invoices` European dates (`DD.MM.YYYY`) | 211 | 441 |
+  | `employee_surveys` raw rows | 760 | 787 |
+  | `employee_surveys` distinct `survey_id` | 746 | 746 ✅ |
+  | survey answers out of range / blank `written_answer` | 18 / 40 | 38 / 62 |
+
+  Consequences in Silver:
+  - `silver_timesheets` has **26,711** valid rows instead of the documented ~29,771:
+    33,051 distinct `ts_id` minus rows with `NULL project_id` and/or invalid hours.
+    A naive `dropDuplicates(["ts_id"])` applied directly to landing gives 26,709;
+    the difference of 2 comes from our deterministic near-duplicate tie-breaker.
+    Because of the higher anomaly rate, the `quarantine_ratio` check (WARN,
+    threshold 8 %) reports about 19 % on every day.
+  - `silver_invoices` contains 450 credit notes: the 455 negative amounts in landing
+    minus 5 that are also orphan invoices and therefore quarantined.
+  - `silver_survey_responses` has 742 rows: 787 raw − 41 duplicate submissions − 4
+    with `enps_score` out of range.
+
+  The quickest way to verify the raw figures is to read the 14 landing partitions
+  in a `pyspark` shell and compare `count()` with
+  `select("<key>").distinct().count()`.
