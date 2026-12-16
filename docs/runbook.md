@@ -101,9 +101,27 @@ docker compose run --rm spark-master pytest -v
 # Trigger a single batch date
 docker compose exec airflow-scheduler airflow dags trigger medallion_daily_pipeline --logical-date 2026-01-01
 
-# TODO: Document your verified 14-day slice (`2026-01-01` to `2026-01-14`) and full 200-day backfill (`2026-01-01` to `2026-07-19`) commands below, and ensure incremental runs remain ready for the 70-day holdout (`2026-07-20` to `2026-09-27`):
+# TODO: Airflow backfill command, once all DAG tasks are wired:
 # docker compose exec airflow-scheduler airflow dags backfill ...
 ```
+
+Until the DAG is fully wired, backfills run directly with Spark through the Makefile. `make ingest` and `make transform` start one Spark session and loop over the date range inside it, which is much faster than one `spark-submit` per job and day:
+
+```bash
+# Verified 14-day slice (2026-01-01 .. 2026-01-14)
+make ingest FROM=2026-01-01 TO=2026-01-14
+make transform FROM=2026-01-01 TO=2026-01-14
+
+# Full 200-day development backfill (2026-01-01 .. 2026-07-19)
+make ingest FROM=2026-01-01 TO=2026-07-19
+make transform FROM=2026-01-01 TO=2026-07-19
+
+# A single day (e.g. a re-run or the next holdout day 2026-07-20)
+make ingest DATE=2026-07-20
+make transform DATE=2026-07-20
+```
+
+Every job writes idempotently per `_batch_date`, so any range can be re-run and new holdout days (`2026-07-20` .. `2026-09-27`) can be processed incrementally with the same commands.
 
 <!-- TODO: Document how long the 14-day slice and 200-day backfill took, and any concurrency/pool settings you tuned. -->
 
