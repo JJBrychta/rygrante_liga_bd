@@ -60,7 +60,7 @@ AND (emp.valid_to IS NULL OR ts.work_date < emp.valid_to)
 | :--- | :--- | :--- | :--- |
 | `timesheets` | `ts_id` | Within the daily batch, prefer hours in (0, 24], then sort ascending by hours, employee, project, work date, source file and ingestion time, with nulls last. | Timesheet IDs are date-specific. Business fields resolve near-duplicates before ingestion metadata. Validate the selected row against the employee version effective on its work date. |
 | `expenses` | `exp_id` | <!-- TODO --> | <!-- TODO --> |
-| `employee_surveys` | `survey_id` | <!-- TODO --> | <!-- TODO --> |
+| `employee_surveys` | `survey_id` | Earliest `submitted_at` (nulls last), then earliest `_ingested_at`, then `answers_raw` ascending. A `survey_id` already accepted in an earlier batch is also a duplicate. | Keeps the first submission. The last key is the full raw payload, so the order is total and re-runs always pick the same row. Rejected copies go to quarantine with `duplicate_survey_id`. |
 
 ---
 
@@ -107,7 +107,17 @@ docker compose exec -T spark-master /opt/spark/bin/spark-submit --master spark:/
 | :--- | :--- | :--- | :---: | :--- | :--- |
 | Silver | `silver_timesheets` | `duplicate_rate` | WARN | Extra rows per non-null `ts_id` divided by all raw rows in the batch. The audit stores these as `failed_count` and `total_count`. | Warn when any duplicates occur and continue processing. |
 | Silver | `silver_clients` | `not_null_client_id` | `ERROR` | `client_id IS NOT NULL` (Reference sample) | Fail task |
+| Silver | `silver_survey_responses` | `not_null_survey_id` | `ERROR` | `survey_id IS NOT NULL` | Fail task |
+| Silver | `silver_survey_responses` | `unique_survey_id` | `ERROR` | No duplicate `survey_id` after dedup | Fail task |
+| Silver | `silver_survey_answers` | `quarantine_ratio_le_8pct` | WARN | Quarantined answers / all answers in the batch > 8 % | Warn and continue |
+| Silver | `silver_survey_answers` | `missing_written_comment` | WARN | `written_answer` is NULL or blank (flagged as `has_written_comment = false`, not an error) | Warn and continue |
 | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> |
+
+### Survey quarantine routing
+
+Surveys are validated on two levels. A response (`silver_survey_responses`) is quarantined to `silver_quarantine/survey_responses` when it is a duplicate `survey_id` (also across earlier batches), has a missing key or timestamp, or has an `enps_score` that is missing or outside `0–10`. After `explode()` and the join with `survey_questions`, each answer is checked against its own `[scale_min, scale_max]`; only the invalid answer goes to `silver_quarantine/survey_answers`, so one bad answer does not reject the other nine. A response rejected *only* for its eNPS still contributes its valid `Q02`–`Q10` answers, so `silver_survey_answers` can hold answers whose `survey_id` is not in `silver_survey_responses` (4 surveys in the 14-day slice: 742 valid responses vs. 746 surveys with valid answers).
+
+For Gold, eNPS metrics (`respondent_count`, `enps_score`) come from `silver_survey_responses`, and driver averages come from `silver_survey_answers` joined to `silver_employees_scd2` on `emp_id`. Answers are not inner-joined to responses, which would drop the driver answers of eNPS-rejected surveys.
 
 ---
 
