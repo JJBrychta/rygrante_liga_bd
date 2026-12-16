@@ -25,14 +25,13 @@ flowchart LR
 
 ## 2. Storage Format & Partitioning Strategy
 
-<!-- TODO: Document your Delta Lake directory structure, partitioning keys, and idempotent write strategy (e.g., overwrite vs. replaceWhere / Delta MERGE / delete+append by _batch_date). -->
-
 | Layer | Path Pattern | Partition Column(s) | Write / Idempotency Strategy |
 | :--- | :--- | :--- | :--- |
 | **Bronze (Full Load)** | `lakehouse/bronze/<table>` | None | Overwrite snapshot |
-| **Bronze (Daily Batch)** | `lakehouse/bronze/<table>` | `_batch_date` | <!-- TODO: e.g. replaceWhere or delete + append --> |
-| **Silver** | `lakehouse/silver/<table>` | <!-- TODO --> | <!-- TODO --> |
-| **Silver Quarantine** | `lakehouse/silver_quarantine/<table>` | `_batch_date` | Delete `_batch_date` + append |
+| **Bronze (Daily Batch)** | `lakehouse/bronze/<table>` | `_batch_date` | `mode("overwrite")` + `replaceWhere "_batch_date = '<date>'"`: only that day's partition is replaced, other days stay untouched |
+| **Silver (Daily Facts)** | `lakehouse/silver/<table>` | `_batch_date` | `silver_timesheets`, `silver_invoices`, `silver_expenses`, `silver_crm_events`, `silver_survey_responses`, `silver_survey_answers`: `overwrite` + `replaceWhere` for the batch day |
+| **Silver (Full Rebuild)** | `lakehouse/silver/<table>` | None | `silver_clients`, `silver_projects`, `silver_fx_rates_daily`, `silver_employees_scd2`: full `overwrite` on every run (dimensions, the forward-filled FX calendar and the SCD2 history are rebuilt from Bronze) |
+| **Silver Quarantine** | `lakehouse/silver_quarantine/<table>` | `_batch_date` | Daily facts and `projects`: `overwrite` + `replaceWhere` for the batch day. `employees` and `fx_rates`: full `overwrite`, rebuilt together with their full-rebuild Silver table. `clients`: Delta `delete` of the `_batch_date` + `append` |
 | **Gold** | `lakehouse/gold/<table>` | <!-- TODO --> | <!-- TODO --> |
 | **DQ Audit** | `lakehouse/dq/dq_audit_results` | `batch_date` | Delete `(batch_date, layer, table_name)` + append |
 
