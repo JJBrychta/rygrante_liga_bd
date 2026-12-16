@@ -53,12 +53,10 @@ AND (emp.valid_to IS NULL OR ts.work_date < emp.valid_to)
 
 ## 4. Near-Duplicate Tie-Breaker Policy
 
-<!-- TODO: Document your deterministic tie-breaker rule (`Window.partitionBy(id).orderBy(...)`) for resolving exact and near-duplicates in `timesheets` (`ts_id`), `expenses` (`exp_id`), and `employee_surveys` (`survey_id`). Explain why it is deterministic across re-runs. -->
-
 | Dataset | Business Key | Tie-Breaker Ordering Rule | Rationale |
 | :--- | :--- | :--- | :--- |
 | `timesheets` | `ts_id` | Within the daily batch, prefer hours in (0, 24], then sort ascending by hours, employee, project, work date, source file and ingestion time, with nulls last. | Timesheet IDs are date-specific. Business fields resolve near-duplicates before ingestion metadata. Validate the selected row against the employee version effective on its work date. |
-| `expenses` | `exp_id` | <!-- TODO --> | <!-- TODO --> |
+| `expenses` | `exp_id` | Newest `_ingested_at`, then lowest `amount`, then `department` ascending, then `category` ascending. | In the course data every near-duplicate is an inflated copy (+0.2–9 %) of the original, so the lowest amount is the original. The fixed column order makes every re-run pick the same row. |
 | `employee_surveys` | `survey_id` | Earliest `submitted_at` (nulls last), then earliest `_ingested_at`, then `answers_raw` ascending. A `survey_id` already accepted in an earlier batch is also a duplicate. | Keeps the first submission. The last key is the full raw payload, so the order is total and re-runs always pick the same row. Rejected copies go to quarantine with `duplicate_survey_id`. |
 
 ---
