@@ -36,12 +36,12 @@ spark-lakehouse-starter/
 │   └── medallion_daily_dag.py    # Parameterized Airflow DAG (`clients` wired + TODO tasks)
 ├── spark_jobs/
 │   ├── common/spark_session.py   # Shared Delta/S3A SparkSession builder & path helpers
-│   ├── bronze/                   # Reference `ingest_clients.py` + TODO skeletons
-│   ├── silver/                   # Reference `transform_clients.py` + TODO skeletons
+│   ├── bronze/                   # Bronze ingestion for all 10 datasets + `ingest_all.py` runner
+│   ├── silver/                   # Silver transforms (SCD2, FX forward-fill, quarantine, skew join) + `transform_all.py` runner
 │   └── gold/                     # TODO skeletons for the 5 Gold marts
 ├── dq/
 │   ├── framework.py              # `DQCheckResult`, `dq_audit_results` Delta writer, gate runner
-│   └── checks.py                 # TODO skeletons for full Bronze/Silver/Gold DQ suite
+│   └── checks.py                 # Reusable DQ checks (unique key, non-empty partition, SCD2 overlaps, NULL EUR, quarantine & duplicate rate)
 ├── reporting/
 │   ├── db.py                     # DuckDB `delta_scan` helper
 │   └── app.py                    # Streamlit Home status page + 4 TODO view tabs
