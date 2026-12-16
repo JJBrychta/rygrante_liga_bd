@@ -25,14 +25,13 @@ flowchart LR
 
 ## 2. Storage Format & Partitioning Strategy
 
-<!-- TODO: Document your Delta Lake directory structure, partitioning keys, and idempotent write strategy (e.g., overwrite vs. replaceWhere / Delta MERGE / delete+append by _batch_date). -->
-
 | Layer | Path Pattern | Partition Column(s) | Write / Idempotency Strategy |
 | :--- | :--- | :--- | :--- |
 | **Bronze (Full Load)** | `lakehouse/bronze/<table>` | None | Overwrite snapshot |
-| **Bronze (Daily Batch)** | `lakehouse/bronze/<table>` | `_batch_date` | <!-- TODO: e.g. replaceWhere or delete + append --> |
-| **Silver** | `lakehouse/silver/<table>` | <!-- TODO --> | <!-- TODO --> |
-| **Silver Quarantine** | `lakehouse/silver_quarantine/<table>` | `_batch_date` | Delete `_batch_date` + append |
+| **Bronze (Daily Batch)** | `lakehouse/bronze/<table>` | `_batch_date` | `mode("overwrite")` + `replaceWhere "_batch_date = '<date>'"`: only that day's partition is replaced, other days stay untouched |
+| **Silver (Daily Facts)** | `lakehouse/silver/<table>` | `_batch_date` | `silver_timesheets`, `silver_invoices`, `silver_expenses`, `silver_crm_events`, `silver_survey_responses`, `silver_survey_answers`: `overwrite` + `replaceWhere` for the batch day |
+| **Silver (Full Rebuild)** | `lakehouse/silver/<table>` | None | `silver_clients`, `silver_projects`, `silver_fx_rates_daily`, `silver_employees_scd2`: full `overwrite` on every run (dimensions, the forward-filled FX calendar and the SCD2 history are rebuilt from Bronze) |
+| **Silver Quarantine** | `lakehouse/silver_quarantine/<table>` | `_batch_date` | Daily facts and `projects`: `overwrite` + `replaceWhere` for the batch day. `employees` and `fx_rates`: full `overwrite`, rebuilt together with their full-rebuild Silver table. `clients`: Delta `delete` of the `_batch_date` + `append` |
 | **Gold** | `lakehouse/gold/<table>` | <!-- TODO --> | <!-- TODO --> |
 | **DQ Audit** | `lakehouse/dq/dq_audit_results` | `batch_date` | Delete `(batch_date, layer, table_name)` + append |
 
@@ -54,13 +53,11 @@ AND (emp.valid_to IS NULL OR ts.work_date < emp.valid_to)
 
 ## 4. Near-Duplicate Tie-Breaker Policy
 
-<!-- TODO: Document your deterministic tie-breaker rule (`Window.partitionBy(id).orderBy(...)`) for resolving exact and near-duplicates in `timesheets` (`ts_id`), `expenses` (`exp_id`), and `employee_surveys` (`survey_id`). Explain why it is deterministic across re-runs. -->
-
 | Dataset | Business Key | Tie-Breaker Ordering Rule | Rationale |
 | :--- | :--- | :--- | :--- |
 | `timesheets` | `ts_id` | Within the daily batch, prefer hours in (0, 24], then sort ascending by hours, employee, project, work date, source file and ingestion time, with nulls last. | Timesheet IDs are date-specific. Business fields resolve near-duplicates before ingestion metadata. Validate the selected row against the employee version effective on its work date. |
-| `expenses` | `exp_id` | <!-- TODO --> | <!-- TODO --> |
-| `employee_surveys` | `survey_id` | <!-- TODO --> | <!-- TODO --> |
+| `expenses` | `exp_id` | Newest `_ingested_at`, then lowest `amount`, then `department` ascending, then `category` ascending. | In the course data every near-duplicate is an inflated copy (+0.2–9 %) of the original, so the lowest amount is the original. The fixed column order makes every re-run pick the same row. |
+| `employee_surveys` | `survey_id` | Earliest `submitted_at` (nulls last), then earliest `_ingested_at`, then `answers_raw` ascending. A `survey_id` already accepted in an earlier batch is also a duplicate. | Keeps the first submission. The last key is the full raw payload, so the order is total and re-runs always pick the same row. Rejected copies go to quarantine with `duplicate_survey_id`. |
 
 ---
 
@@ -107,7 +104,17 @@ docker compose exec -T spark-master /opt/spark/bin/spark-submit --master spark:/
 | :--- | :--- | :--- | :---: | :--- | :--- |
 | Silver | `silver_timesheets` | `duplicate_rate` | WARN | Extra rows per non-null `ts_id` divided by all raw rows in the batch. The audit stores these as `failed_count` and `total_count`. | Warn when any duplicates occur and continue processing. |
 | Silver | `silver_clients` | `not_null_client_id` | `ERROR` | `client_id IS NOT NULL` (Reference sample) | Fail task |
+| Silver | `silver_survey_responses` | `not_null_survey_id` | `ERROR` | `survey_id IS NOT NULL` | Fail task |
+| Silver | `silver_survey_responses` | `unique_survey_id` | `ERROR` | No duplicate `survey_id` after dedup | Fail task |
+| Silver | `silver_survey_answers` | `quarantine_ratio_le_8pct` | WARN | Quarantined answers / all answers in the batch > 8 % | Warn and continue |
+| Silver | `silver_survey_answers` | `missing_written_comment` | WARN | `written_answer` is NULL or blank (flagged as `has_written_comment = false`, not an error) | Warn and continue |
 | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> |
+
+### Survey quarantine routing
+
+Surveys are validated on two levels. A response (`silver_survey_responses`) is quarantined to `silver_quarantine/survey_responses` when it is a duplicate `survey_id` (also across earlier batches), has a missing key or timestamp, or has an `enps_score` that is missing or outside `0–10`. After `explode()` and the join with `survey_questions`, each answer is checked against its own `[scale_min, scale_max]`; only the invalid answer goes to `silver_quarantine/survey_answers`, so one bad answer does not reject the other nine. A response rejected *only* for its eNPS still contributes its valid `Q02`–`Q10` answers, so `silver_survey_answers` can hold answers whose `survey_id` is not in `silver_survey_responses` (4 surveys in the 14-day slice: 742 valid responses vs. 746 surveys with valid answers).
+
+For Gold, eNPS metrics (`respondent_count`, `enps_score`) come from `silver_survey_responses`, and driver averages come from `silver_survey_answers` joined to `silver_employees_scd2` on `emp_id`. Answers are not inner-joined to responses, which would drop the driver answers of eNPS-rejected surveys.
 
 ---
 
