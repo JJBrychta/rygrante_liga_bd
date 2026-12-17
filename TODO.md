@@ -12,7 +12,8 @@ Points from `evaluation_presentation_guide_v2.md`: Semester project 50, Day 3 la
 handover deck 15, class activity / extra work 15 (+10 extra credit).
 
 1. ~~**Gold** (step 2)~~ ✅ done: unblocks the dashboard, Gold gate, Slide 7 and the Finance/HR/CRM views
-2. **DAG wiring + gate scripts** (step 4): blocks the Airflow screenshot on Slide 8
+2. **DAG wiring + gate scripts** (step 4): all tasks wired and a green run exists
+   (`manual__2026-07-19`, screenshot it for Slide 8); gate scripts and sensor still open
 3. **Dashboard: DQ tab first** (step 6): needs only `dq_audit_results`, so it can start now
 4. ~~**200-day run + numbers** (step 7)~~ ✅ done: real counts for Slides 2–8 are in `docs/runbook.md` §4
 5. **Handover deck** (step 11): 15 slides, start the parts that don't need Gold now
@@ -93,7 +94,7 @@ All 5 implemented with tests in `tests/test_gold.py`.
 - [ ] `sense_landing_files`: the 3 full-load files + 5 mandatory daily files; `fx_rates` only on
       weekdays (`date -d "$DS" +%u`); never require `employee_surveys`
 - [x] Bronze: replace the 4 `EmptyOperator` placeholders with real `spark-submit` tasks
-      (DAG parses in Airflow; not yet run, test by triggering one day after the backfill)
+      (green in the Airflow run for 2026-07-19, see runbook §4)
 - [ ] `spark_jobs/bronze/dq_bronze_gate.py`: `check_non_empty_partition` on the 5 mandatory
       daily tables + `fx_rates` (`allow_weekends_empty=True`) + not-null metadata; skip surveys
       if the table doesn't exist yet; write audit + `enforce_dq_gate`
@@ -101,22 +102,27 @@ All 5 implemented with tests in `tests/test_gold.py`.
       (Wave A: clients, projects, employees SCD2, fx → Wave B: timesheets, invoices_expenses,
       crm_events, surveys). Edges: SCD2 → timesheets, projects + fx → invoices_expenses,
       clients → crm_events; surveys reads only Bronze, so it starts right after the Bronze gate.
-      DAG parses in Airflow; not yet run
+      Green in the Airflow run for 2026-07-19
 - [ ] `spark_jobs/silver/dq_silver_gate.py`: SCD2 no-overlap, zero NULL EUR, unique keys,
       quarantine ratio across all Silver tables
 - [x] Gold: parallel tasks for the 5 marts (each runs its own DQ checks before writing;
-      DAG parses in Airflow; not yet run)
+      green in the Airflow run for 2026-07-19)
 - [ ] `dq_gold_gate`: Gold schemas, primary keys, KPI sanity bounds
 - [ ] `refresh_reporting_layer`: check the Gold tables exist (or refresh a cache)
 - [ ] Each `spark-submit` with `--conf spark.cores.max=1 --conf spark.executor.memory=512m`
       so parallel tasks don't wait for the 2-core worker
 - [ ] `end_date=datetime(2026, 9, 27)` so the DAG can't schedule dates without data
 - [x] Retries, execution timeouts, failure callback (already in `default_args`)
-- [ ] Update the module docstring (it still says "TODO placeholders")
+- [x] Update the module docstring (kept current with each wiring step; update again when the
+      gates are wired)
+- [x] First full DAG run: `airflow dags test medallion_daily_pipeline 2026-07-19`, all 22 tasks
+      green in 368 s (gates still placeholders, sensor only checks `clients.csv`)
 
 ### 5. Idempotency & backfill test (in Airflow)
 - [ ] Run the same `batch_date` twice (a weekday `2026-01-05` and a Saturday `2026-01-03`)
       → identical row counts in bronze, silver, silver_quarantine, gold and `dq_audit_results`
+      (partly done: 2026-07-19 ran via `make` and again via Airflow with identical counts,
+      runbook §5; the 01-05 / 01-03 replay with `verify_idempotency.py` is still pending)
 - [ ] Backfill the 14-day slice, then all 200 days
 - [ ] **70-day holdout** (`2026-07-20` to `2026-09-27`, 400 files): download it once the teacher
       releases it (only data up to 07-19 is local now) and replay it (Slide 8)
