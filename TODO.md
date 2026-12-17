@@ -104,7 +104,8 @@ All 5 implemented with tests in `tests/test_gold.py`.
       DAG parses in Airflow; not yet run
 - [ ] `spark_jobs/silver/dq_silver_gate.py`: SCD2 no-overlap, zero NULL EUR, unique keys,
       quarantine ratio across all Silver tables
-- [ ] Gold: parallel tasks for the 5 marts
+- [x] Gold: parallel tasks for the 5 marts (each runs its own DQ checks before writing;
+      DAG parses in Airflow; not yet run)
 - [ ] `dq_gold_gate`: Gold schemas, primary keys, KPI sanity bounds
 - [ ] `refresh_reporting_layer`: check the Gold tables exist (or refresh a cache)
 - [ ] Each `spark-submit` with `--conf spark.cores.max=1 --conf spark.executor.memory=512m`

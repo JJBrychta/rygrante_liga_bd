@@ -33,7 +33,7 @@ spark-lakehouse-starter/
 │   ├── download_data.sh          # Linux/macOS wrapper (uses uv / python3 / docker)
 │   └── download_data.ps1         # Windows PowerShell wrapper (uses uv / python / docker)
 ├── dags/
-│   └── medallion_daily_dag.py    # Parameterized Airflow DAG (all 5 Bronze + 8 Silver tasks wired; gates, Gold, reporting TODO)
+│   └── medallion_daily_dag.py    # Parameterized Airflow DAG (all Bronze, Silver and Gold tasks wired; DQ gates, reporting refresh TODO)
 ├── spark_jobs/
 │   ├── common/spark_session.py   # Shared Delta/S3A SparkSession builder & path helpers
 │   ├── bronze/                   # Bronze ingestion for all 10 datasets + `ingest_all.py` runner
