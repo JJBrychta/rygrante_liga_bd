@@ -1,16 +1,18 @@
-"""Bronze ingestion skeleton for `crm_events` and `employee_surveys` (JSONL batches).
+"""Bronze ingestion for `crm_events` and `employee_surveys` (JSON Lines batches).
 
-TODO (Student Deliverable):
-1. Read `<landing_root>/crm_events/date=<batch_date>/part-000.jsonl`, preserving
-   the polymorphic `payload` JSON untouched (read as raw string or map/struct
-   without dropping event-specific fields).
-2. Read `<landing_root>/employee_surveys/date=<batch_date>/part-000.jsonl`
-   (note: pulse surveys only drop on survey wave dates, e.g. Days 9-16 for Wave 1;
-   handle dates without survey drops gracefully!).
-3. Append `_batch_date`, `_ingested_at`, `_source_file` and write idempotently
-   partitioned by `_batch_date` to `bronze/crm_events` and `bronze/employee_surveys`.
+- Each line is read as text (`spark.read.text`) and top-level fields are pulled out with
+  `get_json_object`, so every column is a string and nothing is cast or dropped.
+- Nested JSON is kept verbatim as text: the polymorphic CRM `payload` (its shape depends on
+  `event_type`) as `payload_raw`, the survey `answers` array as `answers_raw`.
+- Standardized technical metadata (`_batch_date`, `_ingested_at`, `_source_file`).
+- Idempotent Delta write: tables are partitioned by `_batch_date` and only the
+  `batch_date` partition is replaced (`replaceWhere`).
 
-Reference: `docs/STUDENT_ASSIGNMENT.md` (Sections 3.1, 3.3, 4.2.A) and `docs/SANITY_CHECKS.md`.
+Daily source files for one `batch_date`:
+- `<landing_root>/crm_events/date=<batch_date>/part-000.jsonl`
+- `<landing_root>/employee_surveys/date=<batch_date>/part-000.jsonl` (survey wave days only)
+
+A day without a survey file is skipped instead of failing.
 """
 
 from __future__ import annotations

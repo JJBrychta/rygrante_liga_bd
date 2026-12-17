@@ -1,16 +1,15 @@
-"""Bronze ingestion skeleton for `projects` and `survey_questions` (full-load reference datasets).
+"""Bronze ingestion for `projects` and `survey_questions` (full-load reference datasets).
 
-TODO (Student Deliverable):
-1. Ingest `<landing_root>/projects/projects.csv` (header=True, explicit schema:
-   `project_id`, `client_id`, `budget_eur`, `status`).
-2. Ingest `<landing_root>/survey_questions/survey_questions.json` (multiline JSON array
-   of 10 question definitions: `question_id`, `dimension`, `scale_min`, `scale_max`,
-   `prompt_text`).
-3. Append standardized Bronze metadata (`_batch_date`, `_ingested_at`, `_source_file`).
-4. Write idempotently to `<lakehouse_root>/bronze/projects` and
-   `<lakehouse_root>/bronze/survey_questions` (Delta Lake).
+- `projects`: explicit raw schema (`PROJECTS_RAW_SCHEMA`), every column as a string
+  (`budget_eur` is cast in Silver).
+- `survey_questions`: multiline JSON array with an explicit schema
+  (`SURVEY_QUESTIONS_RAW_SCHEMA`); `scale_min` / `scale_max` are read as integers.
+- Standardized technical metadata (`_batch_date`, `_ingested_at`, `_source_file`).
+- Idempotent Delta write: full `overwrite` (+ `overwriteSchema`) of the whole snapshot.
 
-Reference: `docs/STUDENT_ASSIGNMENT.md` (Sections 3.1, 3.3, 4.2.A) and `docs/SANITY_CHECKS.md`.
+Source files (one snapshot, not partitioned by date):
+- `<landing_root>/projects/projects.csv`                      (CSV with header)
+- `<landing_root>/survey_questions/survey_questions.json`     (10 question definitions)
 """
 
 from __future__ import annotations
