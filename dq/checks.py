@@ -238,3 +238,63 @@ def check_duplicate_rate(
         table_name=table_name,
         severity=severity,
     )
+
+
+def check_in_range(
+    df: DataFrame,
+    column_name: str,
+    low: float,
+    high: float,
+    *,
+    run_id: str,
+    batch_date: str | date,
+    layer: str,
+    table_name: str,
+    severity: str = "ERROR",
+) -> DQCheckResult:
+    """Verify every non-NULL value of `column_name` lies within `[low, high]` (KPI sanity bound)."""
+    stats = df.agg(
+        F.count("*").alias("total"),
+        F.count(F.when(~F.col(column_name).between(low, high), 1)).alias("failed"),
+    ).first()
+    return _result(
+        f"in_range_{column_name}",
+        stats["failed"] > 0,
+        stats["failed"],
+        stats["total"],
+        run_id=run_id,
+        batch_date=batch_date,
+        layer=layer,
+        table_name=table_name,
+        severity=severity,
+    )
+
+
+def check_reconciliation(
+    expected_total: float,
+    actual_total: float,
+    *,
+    check_name: str,
+    tolerance: float = 0.01,
+    run_id: str,
+    batch_date: str | date,
+    layer: str = "gold",
+    table_name: str,
+    severity: str = "ERROR",
+) -> DQCheckResult:
+    """Verify an aggregate total matches its source (e.g. Gold revenue = Silver invoices, in EUR).
+
+    `failed_count` is 1 when the absolute difference exceeds `tolerance`, otherwise 0.
+    """
+    failed = abs((expected_total or 0.0) - (actual_total or 0.0)) > tolerance
+    return _result(
+        check_name,
+        failed,
+        int(failed),
+        1,
+        run_id=run_id,
+        batch_date=batch_date,
+        layer=layer,
+        table_name=table_name,
+        severity=severity,
+    )
