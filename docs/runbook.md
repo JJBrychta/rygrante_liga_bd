@@ -134,14 +134,31 @@ Every job writes idempotently per `_batch_date`, so any range can be re-run and 
 
 ## 5. Idempotency Verification Procedure
 
-<!-- TODO: Run the same `batch_date` twice (e.g., `2026-01-05`) across Bronze, Silver, Quarantine, Gold, and `dq_audit_results`, and document the verification commands and observed row counts proving zero duplicates. -->
+Start the Docker stack and verify the landing dataset first. From the repository root, run the weekday and Saturday checks in PowerShell or Bash.
 
 ```bash
-# Example verification command template:
-# 1. Run pipeline for 2026-01-05
-# 2. Record row counts across bronze/*, silver/*, silver_quarantine/*, gold/*, dq/dq_audit_results
-# 3. Re-run pipeline for 2026-01-05
-# 4. Assert exact count equality
+docker compose exec -T spark-master /opt/spark/bin/spark-submit --master spark://spark-master:7077 /opt/workspace/scripts/verify_idempotency.py --seed-through 2026-01-09 --batch-date 2026-01-05 2026-01-03
+```
+
+The script uses the same all-job Spark runners as the Makefile. It writes to `lakehouse/_replay/` on the shared Docker volume, leaving the normal pipeline tables alone. Run one verifier at a time. The initial Bronze and Silver backfill starts on January 1 and includes January 9, the first survey delivery needed by HR Gold. It also supplies weekday FX rates for Saturday. Omit `--seed-through` on subsequent runs to reuse that history.
+
+For each date the verifier runs Bronze, Silver and Gold, records all active Delta table counts, then repeats the same date and prints both counts and the signed change. It checks whole tables, including historical partitions, all five Gold marts, Silver quarantine and `dq/dq_audit_results`. An empty table counts as zero. A missing required table, a new or removed table, or any count difference fails the check.
+
+Each run replaces the report for that date. Keep a copy of the JSON files with the commit ID before repeating the test.
+
+| Batch | Report on the host |
+| --- | --- |
+| Monday, January 5 | `lakehouse/_replay/replay-2026-01-05.json` |
+| Saturday, January 3 | `lakehouse/_replay/replay-2026-01-03.json` |
+
+Exit code 0 means every requested date passed. A comparison failure returns 1. A pipeline error stops execution and leaves the current report marked `incomplete` with any completed first snapshot. Check the Spark logs before retrying.
+
+Equal counts establish row-count stability only. They cannot detect a duplicate that replaces a different row. Airflow orchestration still needs a separate replay once the DAG is wired.
+
+**Verification status.** Actual Spark counts for both dates are pending. The automated tests exercise the verifier with simulated pipeline outputs.
+
+```bash
+python -m pytest -q tests/test_verify_idempotency.py
 ```
 
 ---
