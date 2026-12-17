@@ -13,6 +13,9 @@ dependencies = [
     "pyarrow>=17.0.0",
     "plotly>=5.24.0",
     "boto3>=1.35.0",
+    "findspark>=2.0.1",
+    "seaborn>=0.13.2",
+    "matplotlib>=3.11.2",
 ]
 
 [project.optional-dependencies]
@@ -35,6 +38,8 @@ addopts = "-ra"
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+# The Day 3 Colab lab keeps the lecturer's template code and its executed outputs as-is.
+extend-exclude = ["alza_external_project"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "W"]
