@@ -4,7 +4,7 @@
 # Usage:  make -f MakefileW <target>      (e.g. make -f MakefileW ci-fast)
 #         make -f MakefileW logs s=airflow-webserver
 #
-# Same CI + Docker targets as Makefile (keep them in sync), plus Windows setup.
+# Same CI, Docker and pipeline targets as Makefile (keep them in sync), plus Windows setup.
 # Every target runs make.ps1, so all the logic lives in PowerShell (no bash,
 # awk or Git Bash needed).
 #
@@ -85,3 +85,18 @@ first-run: ## Fresh clone to working stack: setup, data, build, test
 
 doctor: ## Diagnose common Windows problems (Docker, WSL, uv, .env, line endings)
 	@$(PS) doctor
+
+##@ Spark pipeline (start the stack first)
+PIPELINE_DATES = $(if $(DATE),-Date "$(DATE)") $(if $(FROM),-From "$(FROM)") $(if $(TO),-To "$(TO)")
+
+.PHONY: ingest ingest-clients ingest-reference ingest-hr ingest-finance ingest-crm-surveys
+ingest ingest-clients ingest-reference ingest-hr ingest-finance ingest-crm-surveys:
+	@$(PS) $@ $(PIPELINE_DATES)
+
+.PHONY: transform transform-clients transform-hr transform-surveys transform-crm transform-finance
+transform transform-clients transform-hr transform-surveys transform-crm transform-finance:
+	@$(PS) $@ $(PIPELINE_DATES)
+
+.PHONY: gold gold-finance gold-hr gold-crm
+gold gold-finance gold-hr gold-crm:
+	@$(PS) $@ $(PIPELINE_DATES)
