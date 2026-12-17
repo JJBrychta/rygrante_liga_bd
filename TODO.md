@@ -135,9 +135,9 @@ The file, tabs and DuckDB helpers (`reporting/db.py`) already exist; each tab st
       failures by rule & table, PASS/WARN/FAIL history
 - [ ] **Finance & project profitability**: net revenue vs credit notes, labor cost,
       top/bottom margin projects, budget burn, department expense breakdown
-- [ ] **HR, attrition & eNPS** (kubin48): company & department eNPS, Q02–Q10 drivers, attrition by
+- [x] **HR, attrition & eNPS** (kubin48): company & department eNPS, Q02–Q10 drivers, attrition by
       department / work_mode / compa_ratio bucket, filterable written comments
-- [ ] **CRM client engagement** (kubin48): events by tier & event_type, VIP_CORP_001 share,
+- [x] **CRM client engagement** (kubin48): events by tier & event_type, VIP_CORP_001 share,
       API latency, critical ticket trends
 
 ### 7. Full run on all 200 days (`2026-01-01` to `2026-07-19`) and check against the guide ✅
