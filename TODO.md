@@ -92,7 +92,8 @@ All 5 implemented with tests in `tests/test_gold.py`.
 ### 4. Airflow DAG (`dags/medallion_daily_dag.py`)
 - [ ] `sense_landing_files`: the 3 full-load files + 5 mandatory daily files; `fx_rates` only on
       weekdays (`date -d "$DS" +%u`); never require `employee_surveys`
-- [ ] Bronze: replace the 4 `EmptyOperator` placeholders with real `spark-submit` tasks
+- [x] Bronze: replace the 4 `EmptyOperator` placeholders with real `spark-submit` tasks
+      (DAG parses in Airflow; not yet run, test by triggering one day after the backfill)
 - [ ] `spark_jobs/bronze/dq_bronze_gate.py`: `check_non_empty_partition` on the 5 mandatory
       daily tables + `fx_rates` (`allow_weekends_empty=True`) + not-null metadata; skip surveys
       if the table doesn't exist yet; write audit + `enforce_dq_gate`
