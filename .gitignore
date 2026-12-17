@@ -324,3 +324,6 @@ $RECYCLE.BIN/
 .Trash-*
 .nfs*
 
+
+# Day 3 lab data (downloaded by the notebook)
+alza_external_project/Product_Demand_*/
