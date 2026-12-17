@@ -142,7 +142,7 @@ Every job writes idempotently per `_batch_date`, so any range can be re-run and 
 
 ### Measured backfill timings
 
-Full 200-day development backfill (`2026-01-01` .. `2026-07-19`) through the Makefile on a local Docker stack (1 Spark worker, 2 cores), measured on 2026-12-17. No concurrency or pool settings were tuned; each step is one Spark session.
+Full 200-day development backfill (`2026-01-01` .. `2026-07-19`) through the Makefile on a local Docker stack (1 Spark worker, 2 cores), measured on 2026-12-17. No concurrency or pool settings were tuned for the Makefile runs; each step is one Spark session. In Airflow, every task submits with `--conf spark.cores.max=1 --conf spark.executor.memory=512m` (the `SPARK_SUBMIT` prefix in the DAG), so two jobs fit on the 2-core / 2 GB worker at once instead of one job taking all cores.
 
 | Step | Command | Duration |
 | :--- | :--- | ---: |

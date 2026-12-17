@@ -1,7 +1,9 @@
 """Parameterized daily Medallion Lakehouse DAG skeleton.
 
-Wired: all 5 Bronze ingest tasks (`clients`, `reference`, `hr`, `finance`, `crm_surveys`)
-all 8 Silver transforms in dependency order, and the 5 Gold marts in parallel.
+Wired: all 5 Bronze ingest tasks (`clients`, `reference`, `hr`, `finance`, `crm_surveys`),
+all 8 Silver transforms in dependency order, and the 5 Gold marts in parallel. Every Spark
+task uses the shared `SPARK_SUBMIT` prefix (1 core / 512 MB per job); the schedule ends on
+2026-09-27, the last day of landing data.
 Still `EmptyOperator` TODO placeholders matching the dependency graph in
 `docs/STUDENT_ASSIGNMENT.md` (Section 4.4): the Bronze/Silver/Gold DQ gate tasks and
 the reporting refresh.
@@ -43,6 +45,14 @@ DEFAULT_ARGS = {
     "on_failure_callback": _on_task_failure,
 }
 
+# Shared prefix for every Spark task. The local worker has 2 cores and 2 GB: without a cap
+# each job grabs every free core, so parallel tasks (e.g. the 5 Gold marts) queue behind
+# each other. One core and 512 MB per job lets two jobs run side by side.
+SPARK_SUBMIT = (
+    'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+    "--conf spark.cores.max=1 --conf spark.executor.memory=512m "
+)
+
 
 with DAG(
     dag_id="medallion_daily_pipeline",
@@ -50,6 +60,9 @@ with DAG(
     default_args=DEFAULT_ARGS,
     schedule="@daily",
     start_date=datetime(2026, 1, 1),
+    # Last day of landing data (200 development days + 70-day holdout). Without it the
+    # @daily schedule keeps creating runs for dates that have no files and fail.
+    end_date=datetime(2026, 9, 27),
     catchup=False,
     max_active_runs=1,
     tags=["lakehouse", "medallion", "spark"],
@@ -69,40 +82,40 @@ with DAG(
         ingest_clients = BashOperator(
             task_id="ingest_clients",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                '/opt/workspace/spark_jobs/bronze/ingest_clients.py --batch-date "{{ ds }}"'
+                SPARK_SUBMIT
+                + '/opt/workspace/spark_jobs/bronze/ingest_clients.py --batch-date "{{ ds }}"'
             ),
         )
         # Full-load reference data (projects, survey_questions): whole snapshot overwrite.
         ingest_reference = BashOperator(
             task_id="ingest_reference",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                '/opt/workspace/spark_jobs/bronze/ingest_reference.py --batch-date "{{ ds }}"'
+                SPARK_SUBMIT
+                + '/opt/workspace/spark_jobs/bronze/ingest_reference.py --batch-date "{{ ds }}"'
             ),
         )
         # Daily batches below: each replaces only its own `_batch_date` partition.
         ingest_hr = BashOperator(
             task_id="ingest_hr",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                '/opt/workspace/spark_jobs/bronze/ingest_hr.py --batch-date "{{ ds }}"'
+                SPARK_SUBMIT
+                + '/opt/workspace/spark_jobs/bronze/ingest_hr.py --batch-date "{{ ds }}"'
             ),
         )
         # fx_rates has no file on weekends; the job skips it instead of failing.
         ingest_finance = BashOperator(
             task_id="ingest_finance",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                '/opt/workspace/spark_jobs/bronze/ingest_finance.py --batch-date "{{ ds }}"'
+                SPARK_SUBMIT
+                + '/opt/workspace/spark_jobs/bronze/ingest_finance.py --batch-date "{{ ds }}"'
             ),
         )
         # employee_surveys only arrives on survey wave days; other days are skipped.
         ingest_crm_surveys = BashOperator(
             task_id="ingest_crm_surveys",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                '/opt/workspace/spark_jobs/bronze/ingest_crm_surveys.py --batch-date "{{ ds }}"'
+                SPARK_SUBMIT
+                + '/opt/workspace/spark_jobs/bronze/ingest_crm_surveys.py --batch-date "{{ ds }}"'
             ),
         )
 
@@ -114,8 +127,7 @@ with DAG(
         transform_clients = BashOperator(
             task_id="transform_clients",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/silver/transform_clients.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/silver/transform_clients.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
@@ -123,8 +135,7 @@ with DAG(
         transform_projects = BashOperator(
             task_id="transform_projects",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/silver/transform_projects.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/silver/transform_projects.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
@@ -132,8 +143,7 @@ with DAG(
         transform_employees_scd2 = BashOperator(
             task_id="transform_employees_scd2",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/silver/transform_employees_scd2.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/silver/transform_employees_scd2.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
@@ -141,8 +151,7 @@ with DAG(
         transform_fx_rates = BashOperator(
             task_id="transform_fx_rates",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/silver/transform_fx_rates.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/silver/transform_fx_rates.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
@@ -152,16 +161,14 @@ with DAG(
         transform_timesheets = BashOperator(
             task_id="transform_timesheets",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/silver/transform_timesheets.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/silver/transform_timesheets.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
         transform_invoices_expenses = BashOperator(
             task_id="transform_invoices_expenses",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/silver/transform_invoices_expenses.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/silver/transform_invoices_expenses.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
@@ -169,8 +176,7 @@ with DAG(
         transform_crm_events = BashOperator(
             task_id="transform_crm_events",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/silver/transform_crm_events.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/silver/transform_crm_events.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
@@ -178,8 +184,7 @@ with DAG(
         transform_surveys = BashOperator(
             task_id="transform_surveys",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/silver/transform_surveys.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/silver/transform_surveys.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
@@ -201,40 +206,35 @@ with DAG(
         gold_project_profitability = BashOperator(
             task_id="gold_project_profitability",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/gold/build_project_profitability.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/gold/build_project_profitability.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
         gold_department_finance = BashOperator(
             task_id="gold_department_finance",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/gold/build_department_finance.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/gold/build_department_finance.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
         gold_client_engagement = BashOperator(
             task_id="gold_client_engagement",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/gold/build_client_engagement.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/gold/build_client_engagement.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
         gold_hr_enps_analytics = BashOperator(
             task_id="gold_hr_enps_analytics",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/gold/build_hr_enps_analytics.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/gold/build_hr_enps_analytics.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
         gold_employee_churn_features = BashOperator(
             task_id="gold_employee_churn_features",
             bash_command=(
-                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
-                "/opt/workspace/spark_jobs/gold/build_employee_churn_features.py "
+                SPARK_SUBMIT + "/opt/workspace/spark_jobs/gold/build_employee_churn_features.py "
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
