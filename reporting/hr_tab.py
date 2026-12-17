@@ -15,11 +15,13 @@ from reporting.hr_metrics import (
     company_enps,
     driver_scores,
     enps_by,
+    filter_comments,
     filter_waves,
 )
 
 ENPS_TABLE = "gold/gold_hr_enps_analytics"
 CHURN_TABLE = "gold/gold_employee_churn_features"
+ANSWERS_TABLE = "silver/silver_survey_answers"
 DIMENSIONS = {"Department": "department", "Seniority": "seniority_level", "Work mode": "work_mode"}
 
 
@@ -131,3 +133,24 @@ def render_hr_tab() -> None:
 
     dimension, label = _render_enps(df)
     _render_attrition(df, dimension, label)
+    _render_comments(waves)
+
+
+def _render_comments(waves: list[int]) -> None:
+    st.markdown("#### Written comments")
+    answers = read_delta_table(ANSWERS_TABLE)
+    if answers is None or answers.empty:
+        st.info(f"`{ANSWERS_TABLE}` is not built yet.")
+        return
+    st.caption(
+        "Free text is not aggregated into Gold, so this browser reads "
+        "`silver_survey_answers` directly. Respondents stay anonymous: no `emp_id` is shown."
+    )
+    c1, c2, c3 = st.columns([3, 2, 3])
+    dims_all = sorted(answers["dimension"].dropna().unique())
+    dims = c1.multiselect("Driver", dims_all, key="hr_comment_dims")
+    low, high = c2.slider("Score", 0, 10, (0, 10), key="hr_comment_score")
+    search = c3.text_input("Search text", key="hr_comment_search")
+    comments = filter_comments(answers, dims, (low, high), search, waves)
+    st.caption(f"{len(comments):,} comments")
+    st.dataframe(comments, use_container_width=True, hide_index=True, height=320)
