@@ -119,3 +119,37 @@ def churn_by_compa_bucket(features: pd.DataFrame) -> pd.DataFrame:
     ).round(2)
     out["compa_bucket"] = out["compa_bucket"].astype(str)
     return out
+
+
+def filter_comments(
+    answers: pd.DataFrame,
+    dimensions: list[str] | None = None,
+    score_range: tuple[int, int] | None = None,
+    search: str = "",
+    waves: list[int] | None = None,
+) -> pd.DataFrame:
+    """Written answers from `silver_survey_answers`, filtered for the comment browser.
+
+    Blank comments are already NULL in Silver (`has_written_comment = false`) and are left out.
+    """
+    df = answers[answers["written_answer"].notna()]
+    if dimensions:
+        df = df[df["dimension"].isin(dimensions)]
+    if score_range is not None:
+        low, high = score_range
+        df = df[df["numeric_score"].between(low, high)]
+    if waves:
+        df = df[df["survey_wave"].isin(waves)]
+    if search.strip():
+        df = df[df["written_answer"].str.contains(search.strip(), case=False, regex=False)]
+    columns = [
+        "survey_wave",
+        "submitted_at",
+        "question_id",
+        "dimension",
+        "numeric_score",
+        "written_answer",
+    ]
+    return df[columns].sort_values(
+        ["submitted_at", "question_id"], ascending=[False, True], ignore_index=True
+    )

@@ -95,3 +95,30 @@ def test_churn_by_compa_bucket() -> None:
     out = churn_by_compa_bucket(features).set_index("compa_bucket")
     assert list(out["employees"]) == [2, 1, 1]
     assert list(out["churn_rate_pct"]) == [50.0, 0.0, 100.0]
+
+
+def test_filter_comments() -> None:
+    from reporting.hr_metrics import filter_comments
+
+    answers = pd.DataFrame(
+        {
+            "survey_wave": [1, 1, 1, 2],
+            "submitted_at": pd.to_datetime(
+                ["2026-01-09 08:00", "2026-01-09 09:00", "2026-01-10 08:00", "2026-04-01 08:00"]
+            ),
+            "question_id": ["Q02", "Q03", "Q02", "Q02"],
+            "dimension": [
+                "work_life_balance",
+                "compensation_fairness",
+                "work_life_balance",
+                "work_life_balance",
+            ],
+            "numeric_score": [1, 5, 2, 4],
+            "written_answer": ["Too many late calls", "Fair pay", None, "Better balance now"],
+        }
+    )
+    assert len(filter_comments(answers)) == 3  # the NULL comment is dropped
+    wlb = filter_comments(answers, dimensions=["work_life_balance"], score_range=(1, 2))
+    assert list(wlb["written_answer"]) == ["Too many late calls"]
+    assert list(filter_comments(answers, search="BALANCE")["survey_wave"]) == [2]
+    assert list(filter_comments(answers, waves=[1])["question_id"]) == ["Q03", "Q02"]
