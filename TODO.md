@@ -14,7 +14,7 @@ handover deck 15, class activity / extra work 15 (+10 extra credit).
 1. ~~**Gold** (step 2)~~ ✅ done: unblocks the dashboard, Gold gate, Slide 7 and the Finance/HR/CRM views
 2. **DAG wiring + gate scripts** (step 4): blocks the Airflow screenshot on Slide 8
 3. **Dashboard: DQ tab first** (step 6): needs only `dq_audit_results`, so it can start now
-4. **200-day run + numbers** (step 7): fills Slides 2–8 with real counts
+4. ~~**200-day run + numbers** (step 7)~~ ✅ done: real counts for Slides 2–8 are in `docs/runbook.md` §4
 5. **Handover deck** (step 11): 15 slides, start the parts that don't need Gold now
    (Slides 1, 3–6, 10–15)
 6. Docs and cleanup (steps 8–9), as time allows
@@ -49,7 +49,7 @@ the current dataset, unlike `docs/SANITY_CHECKS.md`.
 | `silver_survey_answers` (+ quarantine) | 7,422 (38), 61 blank comments | 7,422 (38), 61 | ✅ |
 | `silver_timesheets` (+ quarantine) | 26,711 (6,340) | 26,709–26,711 (6,342) | ✅ guide accepts both; our tie-breaker prefers the valid copy |
 | `silver_survey_responses` | 742 (+4 quarantined `enps_score_out_of_range`) | 746 (out-of-range kept, `enps_category = NULL`) | ⚠️ policy choice: the guide allows "validate consistently". Document it on Slide 4 |
-| `silver_employees_scd2` | 1,204 versions | 1,200 ("0 changes in 14 days") | ⚠️ the data really has 4 changes in days 1–14 (EMP_0496 rate, EMP_0837/0856/1199 department). Ours is correct; re-check the 200-day target **1,399 versions / 113 exits** |
+| `silver_employees_scd2` | 1,204 versions | 1,200 ("0 changes in 14 days") | ⚠️ the data really has 4 changes in days 1–14 (EMP_0496 rate, EMP_0837/0856/1199 department). Ours is correct: the 200-day run hits the guide's **1,399 versions / 113 exits** exactly |
 | `silver_crm_events` | 42,507, VIP_CORP_001 = 19,151 (45.05 %) | 42,507, VIP_CORP_001 = 19,151 (45.05 %) | ✅ |
 
 Logic differences found (no wrong results, but gaps):
@@ -131,13 +131,17 @@ The file, tabs and DuckDB helpers (`reporting/db.py`) already exist; each tab st
 - [ ] **CRM client engagement** (kubin48): events by tier & event_type, VIP_CORP_001 share,
       API latency, critical ticket trends
 
-### 7. Full run on all 200 days (`2026-01-01` to `2026-07-19`) and check against the guide
-- [ ] Bronze: employees 240,000 · timesheets 507,382 · fx_rates 852 · invoices 62,480 ·
+### 7. Full run on all 200 days (`2026-01-01` to `2026-07-19`) and check against the guide ✅
+Ran 2026-12-17 with `make ingest/transform/gold` in ~56 min; all targets match exactly.
+Timings and full results are in `docs/runbook.md` §4.
+- [x] Bronze: employees 240,000 · timesheets 507,382 · fx_rates 852 · invoices 62,480 ·
       expenses 101,491 · crm_events 601,497 · employee_surveys 2,059
-- [ ] `silver_employees_scd2`: 1,399 versions, 1,200 employees, 113 exits from 2026-02-24,
-      0 overlaps (we may get a few more versions; see the cross-check above)
-- [ ] `silver_quarantine/timesheets`: 4,035 rows with `post_termination` (proves the rule fires)
-- [ ] `silver_fx_rates_daily`: 1,200 rows, 0 NULL · `silver_crm_events`: 601,497 rows
+- [x] `silver_employees_scd2`: 1,399 versions, 1,200 employees, 113 exits from 2026-02-24,
+      0 overlaps (exact match; the 4 extra versions in days 1–14 are part of the 1,399)
+- [x] `silver_quarantine/timesheets`: 4,035 rows with `post_termination` (proves the rule fires)
+- [x] `silver_fx_rates_daily`: 1,200 rows, 0 NULL · `silver_crm_events`: 601,497 rows
+- [x] Gold: all 5 marts built, every Gold DQ check PASS, EUR reconciliation
+      354,424,354.96 EUR (Slide 7); 40 of 1,200 employees churned within the quarter
 
 ### 8. Documentation
 - [ ] `docs/architecture.md`
@@ -147,7 +151,7 @@ The file, tabs and DuckDB helpers (`reporting/db.py`) already exist; each tab st
         surveys and Gold are done
   - [ ] §7 orchestration & reporting design
 - [ ] `docs/runbook.md`
-  - [ ] §4 Airflow backfill command, 14-day and 200-day timings
+  - [ ] §4 Airflow backfill command, 14-day and 200-day timings (200-day `make` timings done)
   - [ ] §5 idempotency proof (commands + row counts from step 5)
 - [ ] `README.md`: describe the finished project + quickstart (the layout part is done)
 

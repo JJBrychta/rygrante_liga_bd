@@ -128,7 +128,34 @@ make gold DATE=2026-07-20
 
 Every job writes idempotently per `_batch_date`, so any range can be re-run and new holdout days (`2026-07-20` .. `2026-09-27`) can be processed incrementally with the same commands.
 
-<!-- TODO: Document how long the 14-day slice and 200-day backfill took, and any concurrency/pool settings you tuned. -->
+### Measured backfill timings
+
+Full 200-day development backfill (`2026-01-01` .. `2026-07-19`) through the Makefile on a local Docker stack (1 Spark worker, 2 cores), measured on 2026-12-17. No concurrency or pool settings were tuned; each step is one Spark session.
+
+| Step | Command | Duration |
+| :--- | :--- | ---: |
+| Bronze | `make ingest FROM=2026-01-01 TO=2026-07-19` | 408 s (~7 min) |
+| Silver | `make transform FROM=2026-01-01 TO=2026-07-19` | 2,884 s (~48 min) |
+| Gold | `make gold TO=2026-07-19` | 53 s |
+| **Total** | | **~56 min** |
+
+Silver dominates: it runs day by day, about 10 s per day early on and 13–16 s per day by July, because the SCD2 rebuild and the timesheet checks read a growing history. Gold rebuilds all 5 marts in under a minute.
+
+<!-- TODO: 14-day slice timing (not measured separately) and Airflow backfill timing once the DAG is fully wired. -->
+
+### 200-day results vs. the teacher's guide
+
+All targets match exactly:
+
+| Check | Result |
+| :--- | :--- |
+| Bronze row counts | employees 240,000 · timesheets 507,382 · fx_rates 852 · invoices 62,480 · expenses 101,491 · crm_events 601,497 · employee_surveys 2,059 |
+| `silver_employees_scd2` | 1,399 versions, 1,200 employees, 113 exits (100 voluntary, 13 involuntary) from 2026-02-24, 0 overlapping versions |
+| `silver_quarantine/timesheets` | 4,035 `post_termination` rows (plus 45,509 `invalid_hours`, 45,782 `missing_project_id`) |
+| `silver_fx_rates_daily` | 1,200 rows, 0 NULL `rate` (ERROR check passed) |
+| `silver_crm_events` | 601,497 rows, VIP_CORP_001 = 270,855 (45.0 %) |
+| Gold EUR reconciliation | Σ Gold net revenue = Σ `silver_invoices.amount_eur` = 354,424,354.96 EUR |
+| `dq_audit_results` | 0 FAIL. Every ERROR check passed (Silver and Gold); 793 expected WARNs (VIP skew share, timesheet duplicate and quarantine ratios, zombie timesheets, expense duplicates, blank survey comments) |
 
 ---
 
