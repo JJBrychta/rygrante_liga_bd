@@ -109,9 +109,10 @@ All 5 implemented with tests in `tests/test_gold.py`.
       green in the Airflow run for 2026-07-19)
 - [ ] `dq_gold_gate`: Gold schemas, primary keys, KPI sanity bounds
 - [ ] `refresh_reporting_layer`: check the Gold tables exist (or refresh a cache)
-- [ ] Each `spark-submit` with `--conf spark.cores.max=1 --conf spark.executor.memory=512m`
-      so parallel tasks don't wait for the 2-core worker
-- [ ] `end_date=datetime(2026, 9, 27)` so the DAG can't schedule dates without data
+- [x] Each `spark-submit` with `--conf spark.cores.max=1 --conf spark.executor.memory=512m`
+      so parallel tasks don't wait for the 2-core worker (shared `SPARK_SUBMIT` prefix in the DAG)
+- [x] `end_date=datetime(2026, 9, 27)` so the DAG can't schedule dates without data
+      (Airflow now shows `next_dagrun = None`)
 - [x] Retries, execution timeouts, failure callback (already in `default_args`)
 - [x] Update the module docstring (kept current with each wiring step; update again when the
       gates are wired)
