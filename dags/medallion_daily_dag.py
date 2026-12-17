@@ -1,9 +1,10 @@
 """Parameterized daily Medallion Lakehouse DAG skeleton.
 
 Wired: all 5 Bronze ingest tasks (`clients`, `reference`, `hr`, `finance`, `crm_surveys`)
-and all 8 Silver transforms, in dependency order.
+all 8 Silver transforms in dependency order, and the 5 Gold marts in parallel.
 Still `EmptyOperator` TODO placeholders matching the dependency graph in
-`docs/STUDENT_ASSIGNMENT.md` (Section 4.4): DQ gates, Gold marts, and reporting refresh.
+`docs/STUDENT_ASSIGNMENT.md` (Section 4.4): the Bronze/Silver/Gold DQ gate tasks and
+the reporting refresh.
 """
 
 from __future__ import annotations
@@ -193,13 +194,49 @@ with DAG(
     dq_silver_gate = EmptyOperator(task_id="dq_silver_gate")
 
     with TaskGroup(group_id="gold_marts") as gold_marts:
-        # TODO: Replace placeholders with parallel Gold mart PySpark tasks.
-        gold_project_profitability_todo = EmptyOperator(task_id="gold_project_profitability_todo")
-        gold_department_finance_todo = EmptyOperator(task_id="gold_department_finance_todo")
-        gold_client_engagement_todo = EmptyOperator(task_id="gold_client_engagement_todo")
-        gold_hr_enps_analytics_todo = EmptyOperator(task_id="gold_hr_enps_analytics_todo")
-        gold_employee_churn_features_todo = EmptyOperator(
-            task_id="gold_employee_churn_features_todo"
+        # The 5 marts are independent of each other, so they run in parallel. Each one
+        # rebuilds its whole table from current Silver (full overwrite, `{{ ds }}` only
+        # labels the DQ audit rows) and runs its own DQ checks before writing: a failed
+        # ERROR check fails the task and leaves the previous mart in place.
+        gold_project_profitability = BashOperator(
+            task_id="gold_project_profitability",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                "/opt/workspace/spark_jobs/gold/build_project_profitability.py "
+                '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+            ),
+        )
+        gold_department_finance = BashOperator(
+            task_id="gold_department_finance",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                "/opt/workspace/spark_jobs/gold/build_department_finance.py "
+                '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+            ),
+        )
+        gold_client_engagement = BashOperator(
+            task_id="gold_client_engagement",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                "/opt/workspace/spark_jobs/gold/build_client_engagement.py "
+                '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+            ),
+        )
+        gold_hr_enps_analytics = BashOperator(
+            task_id="gold_hr_enps_analytics",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                "/opt/workspace/spark_jobs/gold/build_hr_enps_analytics.py "
+                '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+            ),
+        )
+        gold_employee_churn_features = BashOperator(
+            task_id="gold_employee_churn_features",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                "/opt/workspace/spark_jobs/gold/build_employee_churn_features.py "
+                '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+            ),
         )
 
     # TODO: Wire Gold DQ gate validating Gold mart schemas, primary keys & KPI sanity bounds.
