@@ -11,7 +11,7 @@ Find leftover template markers any time with:
 Points from `evaluation_presentation_guide_v2.md`: Semester project 50, Day 3 lab 30,
 handover deck 15, class activity / extra work 15 (+10 extra credit).
 
-1. **Gold** (step 2): blocks the dashboard, Gold gate, Slide 7 and the Finance/HR/CRM views
+1. ~~**Gold** (step 2)~~ ✅ done: unblocks the dashboard, Gold gate, Slide 7 and the Finance/HR/CRM views
 2. **DAG wiring + gate scripts** (step 4): blocks the Airflow screenshot on Slide 8
 3. **Dashboard: DQ tab first** (step 6): needs only `dq_audit_results`, so it can start now
 4. **200-day run + numbers** (step 7): fills Slides 2–8 with real counts
@@ -27,8 +27,11 @@ handover deck 15, class activity / extra work 15 (+10 extra credit).
       `check_zero_null_eur`, `check_quarantine_ratio`, `check_duplicate_rate` (+ `tests/test_dq_checks.py`)
 - [x] Local runners: `make ingest` / `make transform` (one Spark session for a date range)
 - [x] Skew analysis + Spark UI screenshots for crm_events (`docs/images/`)
-- [x] Docs: architecture §2 storage (Bronze/Silver), §4 tie-breakers, survey quarantine routing;
-      runbook backfill via `make`, row-count differences vs SANITY_CHECKS
+- [x] Gold: all 5 marts with DQ gates (`spark_jobs/gold/`, `tests/test_gold.py`), `check_in_range`
+      + `check_reconciliation` in `dq/checks.py`, runner `make gold` (`gold_all.py`)
+- [x] Docs: architecture §2 storage (Bronze/Silver/Gold), §4 tie-breakers, §6 Gold DQ checks,
+      survey quarantine routing (incl. Gold driver join); runbook backfill via `make`,
+      row-count differences vs SANITY_CHECKS; README layout
 
 ## Cross-check against the teacher's Bronze & Silver guides (2026-12-17)
 
@@ -68,20 +71,22 @@ Logic differences found (no wrong results, but gaps):
 
 ## To do
 
-### 2. Gold jobs (`spark_jobs/gold/`), independent of each other, can be built in parallel
-Each file currently raises `NotImplementedError`. Each one also needs a test in `tests/`.
-- [ ] `build_project_profitability.py` → `gold_project_profitability`
+### 2. Gold jobs (`spark_jobs/gold/`) ✅
+All 5 implemented with tests in `tests/test_gold.py`.
+- [x] `build_project_profitability.py` → `gold_project_profitability`
       (invoices + timesheets + employees SCD2 point-in-time rate + projects budget)
-- [ ] `build_department_finance.py` → `gold_department_finance` (expenses + headcount/utilization)
-- [ ] `build_client_engagement.py` → `gold_client_engagement` (crm_events + clients)
-- [ ] `build_hr_enps_analytics.py` → `gold_hr_enps_analytics` (surveys + employees SCD2)
-- [ ] `build_employee_churn_features.py` → `gold_employee_churn_features`
+- [x] `build_department_finance.py` → `gold_department_finance` (expenses + headcount/utilization)
+- [x] `build_client_engagement.py` → `gold_client_engagement` (crm_events + clients)
+- [x] `build_hr_enps_analytics.py` → `gold_hr_enps_analytics` (surveys + employees SCD2)
+- [x] `build_employee_churn_features.py` → `gold_employee_churn_features`
       (point-in-time ML features, cut at day 17 / wave 1)
-- [ ] Gold DQ checks: keys, no NULLs, sensible KPI ranges (in `dq/checks.py`)
-- [ ] EUR reconciliation for Slide 7: Σ `silver_invoices.amount_eur` = Σ Gold net revenue
+- [x] Gold DQ checks: keys, no NULLs, sensible KPI ranges (in `dq/checks.py`)
+- [x] EUR reconciliation check: Σ `silver_invoices.amount_eur` = Σ Gold net revenue
+      (`net_revenue_reconciles_silver`); the real number for Slide 7 still has to be read off
+      `dq_audit_results` after a run
 
-### 3. Local Gold runner
-- [ ] `spark_jobs/gold/gold_all.py` + `make gold` in `Makefile` and `MakefileL`
+### 3. Local Gold runner ✅
+- [x] `spark_jobs/gold/gold_all.py` + `make gold` in `Makefile` and `MakefileL`
       (like `ingest_all` / `transform_all`)
 
 ### 4. Airflow DAG (`dags/medallion_daily_dag.py`)
@@ -136,8 +141,9 @@ The file, tabs and DuckDB helpers (`reporting/db.py`) already exist; each tab st
 ### 8. Documentation
 - [ ] `docs/architecture.md`
   - [ ] §1 diagram: all 10 Bronze tables, Silver + quarantine, 5 Gold marts, DQ gates, Airflow, reporting
-  - [ ] §2 storage & partitioning table: Gold row
-  - [ ] §6 DQ & quarantine: finish the table (Bronze gate, FX, invoices/expenses, SCD2, Gold)
+  - [x] §2 storage & partitioning table: Gold row
+  - [ ] §6 DQ & quarantine: finish the table (Bronze gate, FX, invoices/expenses, SCD2);
+        surveys and Gold are done
   - [ ] §7 orchestration & reporting design
 - [ ] `docs/runbook.md`
   - [ ] §4 Airflow backfill command, 14-day and 200-day timings
