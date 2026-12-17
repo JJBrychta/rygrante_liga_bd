@@ -1,9 +1,10 @@
 """Parameterized daily Medallion Lakehouse DAG skeleton.
 
-Reference pipeline (`clients` Bronze -> Silver) is wired end-to-end.
-Remaining domain tasks, DQ gates, Gold marts, and reporting refresh are
-scaffolded as `EmptyOperator` TODO placeholders matching the dependency graph
-in `docs/STUDENT_ASSIGNMENT.md` (Section 4.4).
+Wired: all 5 Bronze ingest tasks (`clients`, `reference`, `hr`, `finance`, `crm_surveys`)
+and the reference `clients` Silver transform.
+Still `EmptyOperator` TODO placeholders matching the dependency graph in
+`docs/STUDENT_ASSIGNMENT.md` (Section 4.4): the other Silver transforms, DQ gates,
+Gold marts, and reporting refresh.
 """
 
 from __future__ import annotations
@@ -72,11 +73,38 @@ with DAG(
                 '/opt/workspace/spark_jobs/bronze/ingest_clients.py --batch-date "{{ ds }}"'
             ),
         )
-        # TODO: Replace these placeholders with BashOperator / SparkSubmitOperator tasks.
-        ingest_reference_todo = EmptyOperator(task_id="ingest_reference_todo")
-        ingest_hr_todo = EmptyOperator(task_id="ingest_hr_todo")
-        ingest_finance_todo = EmptyOperator(task_id="ingest_finance_todo")
-        ingest_crm_surveys_todo = EmptyOperator(task_id="ingest_crm_surveys_todo")
+        # Full-load reference data (projects, survey_questions): whole snapshot overwrite.
+        ingest_reference = BashOperator(
+            task_id="ingest_reference",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                '/opt/workspace/spark_jobs/bronze/ingest_reference.py --batch-date "{{ ds }}"'
+            ),
+        )
+        # Daily batches below: each replaces only its own `_batch_date` partition.
+        ingest_hr = BashOperator(
+            task_id="ingest_hr",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                '/opt/workspace/spark_jobs/bronze/ingest_hr.py --batch-date "{{ ds }}"'
+            ),
+        )
+        # fx_rates has no file on weekends; the job skips it instead of failing.
+        ingest_finance = BashOperator(
+            task_id="ingest_finance",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                '/opt/workspace/spark_jobs/bronze/ingest_finance.py --batch-date "{{ ds }}"'
+            ),
+        )
+        # employee_surveys only arrives on survey wave days; other days are skipped.
+        ingest_crm_surveys = BashOperator(
+            task_id="ingest_crm_surveys",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                '/opt/workspace/spark_jobs/bronze/ingest_crm_surveys.py --batch-date "{{ ds }}"'
+            ),
+        )
 
     # TODO: Wire Bronze DQ gate validating mandatory daily partitions & row counts.
     dq_bronze_gate = EmptyOperator(task_id="dq_bronze_gate")
