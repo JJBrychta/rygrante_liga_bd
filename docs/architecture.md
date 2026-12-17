@@ -108,6 +108,18 @@ docker compose exec -T spark-master /opt/spark/bin/spark-submit --master spark:/
 | Silver | `silver_survey_responses` | `unique_survey_id` | `ERROR` | No duplicate `survey_id` after dedup | Fail task |
 | Silver | `silver_survey_answers` | `quarantine_ratio_le_8pct` | WARN | Quarantined answers / all answers in the batch > 8 % | Warn and continue |
 | Silver | `silver_survey_answers` | `missing_written_comment` | WARN | `written_answer` is NULL or blank (flagged as `has_written_comment = false`, not an error) | Warn and continue |
+| Gold | `gold_project_profitability` | `unique_project_id_year_month` | `ERROR` | One row per `(project_id, year_month)` | Fail task, previous mart kept |
+| Gold | `gold_project_profitability` | `not_null_hourly_rate_eur` | `ERROR` | Every timesheet hour is priced with the SCD2 rate valid on `work_date` | Fail task, previous mart kept |
+| Gold | `gold_project_profitability` | `net_revenue_reconciles_silver` | `ERROR` | Gold net revenue (EUR) = Silver invoices total, tolerance 0.01 | Fail task, previous mart kept |
+| Gold | `gold_department_finance` | `unique_department_category_year_month` | `ERROR` | One row per `(department, category, year_month)` | Fail task, previous mart kept |
+| Gold | `gold_department_finance` | `in_range_total_expense_eur` | `ERROR` | `total_expense_eur >= 0` | Fail task, previous mart kept |
+| Gold | `gold_client_engagement` | `unique_client_id_client_tier_event_type_event_date` | `ERROR` | One row per `(client_id, client_tier, event_type, event_date)` | Fail task, previous mart kept |
+| Gold | `gold_client_engagement` | `not_null_client_tier` | `ERROR` | Every event matches a client tier | Fail task, previous mart kept |
+| Gold | `gold_client_engagement` | `in_range_event_count`, `in_range_avg_api_latency_ms` | `ERROR` | `event_count >= 1`, `avg_api_latency_ms >= 0` | Fail task, previous mart kept |
+| Gold | `gold_hr_enps_analytics` | `unique_department_seniority_level_work_mode_survey_wave` | `ERROR` | One row per `(department, seniority_level, work_mode, survey_wave)` | Fail task, previous mart kept |
+| Gold | `gold_hr_enps_analytics` | `in_range_enps_score` | `ERROR` | `enps_score` within `[-100, 100]` | Fail task, previous mart kept |
+| Gold | `gold_employee_churn_features` | `unique_emp_id` | `ERROR` | One row per `emp_id` | Fail task, previous mart kept |
+| Gold | `gold_employee_churn_features` | `not_null_compa_ratio`, `in_range_compa_ratio` | `ERROR` | `compa_ratio` not NULL and within `[0.01, 100]` | Fail task, previous mart kept |
 | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> |
 
 ### Survey quarantine routing
