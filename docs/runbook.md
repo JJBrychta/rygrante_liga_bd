@@ -105,6 +105,8 @@ docker compose exec airflow-scheduler airflow dags trigger medallion_daily_pipel
 # docker compose exec airflow-scheduler airflow dags backfill ...
 ```
 
+On Windows, use the [PowerShell commands](../README.md#running-the-pipeline-on-windows) or replace `make` with `make -f MakefileW` in the examples below.
+
 Until the DAG is fully wired, backfills run directly with Spark through the Makefile. `make ingest` and `make transform` start one Spark session and loop over the date range inside it, which is much faster than one `spark-submit` per job and day. `make gold` runs once at the end: every Gold mart is rebuilt in full from Silver, and `TO` / `DATE` only labels its DQ audit rows:
 
 ```bash

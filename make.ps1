@@ -14,7 +14,10 @@
 param(
     [Parameter(Position = 0)]
     [string]$Target = "help",
-    [string]$Service = ""
+    [string]$Service = "",
+    [string]$Date = "",
+    [string]$From = "",
+    [string]$To = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -60,6 +63,23 @@ $Targets = [ordered]@{
     "restart"   = "Restart the stack"
     "ps"        = "Show container status"
     "logs"      = "Follow logs (all, or one: .\make.ps1 logs -Service airflow-webserver)"
+    # --- Spark pipeline ---
+    "ingest"              = "Run ALL Bronze ingests in one Spark session"
+    "ingest-clients"      = "Bronze clients (full load)"
+    "ingest-reference"    = "Bronze projects + survey_questions (full load)"
+    "ingest-hr"           = "Bronze employees + timesheets (daily)"
+    "ingest-finance"      = "Bronze fx_rates + invoices + expenses (daily)"
+    "ingest-crm-surveys"  = "Bronze crm_events + employee_surveys (daily)"
+    "transform"           = "Run ALL Silver transforms in one Spark session"
+    "transform-clients"   = "Silver clients (full load)"
+    "transform-hr"        = "Silver employees SCD2 + timesheets (daily)"
+    "transform-surveys"   = "Silver survey responses + answers (daily)"
+    "transform-crm"       = "Silver clients (full) + crm_events (daily, broadcast join for skew)"
+    "transform-finance"   = "Silver projects + FX (full) and invoices + expenses (daily)"
+    "gold"                = "Build ALL 5 Gold marts in one Spark session"
+    "gold-finance"        = "Gold project profitability + department finance"
+    "gold-hr"             = "Gold HR eNPS analytics + churn ML features"
+    "gold-crm"            = "Gold client engagement"
     # --- Windows setup ---
     "setup"     = "Create .env (never overwrites), install Python 3.11 + deps"
     "data"      = "Download + verify the dataset into data\landing"
@@ -69,13 +89,30 @@ $Targets = [ordered]@{
 
 function Show-Help {
     Write-Host "`nUsage: make -f MakefileW <target>   (or without make: .\make.ps1 <target>)`n"
-    $groups = @{ "ci" = "CI (mirrors .github/workflows/ci.yml)"; "up" = "Docker stack"; "setup" = "Windows setup" }
+    $groups = @{ "ci" = "CI (mirrors .github/workflows/ci.yml)"; "up" = "Docker stack"; "ingest" = "Spark pipeline (-Date YYYY-MM-DD or -From YYYY-MM-DD -To YYYY-MM-DD)"; "setup" = "Windows setup" }
     foreach ($name in $Targets.Keys) {
         if ($groups.ContainsKey($name)) { Write-Host "`n$($groups[$name])" -ForegroundColor White }
-        Write-Host ("  {0,-10} " -f $name) -ForegroundColor Cyan -NoNewline
+        Write-Host ("  {0,-19} " -f $name) -ForegroundColor Cyan -NoNewline
         Write-Host $Targets[$name]
     }
     Write-Host ""
+}
+
+function Invoke-Pipeline([string]$JobScript) {
+    if (-not $From) { $From = if ($Date) { $Date } else { "2026-01-01" } }
+    if (-not $To) { $To = if ($Date) { $Date } else { "2026-01-14" } }
+
+    # Gold rebuilds all rows and uses the end date only for the audit label.
+    $dates = if ($JobScript -like "gold/*") {
+        @("--batch-date", $To)
+    } else {
+        @("--from", $From, "--to", $To)
+    }
+    $jobs = ($Target.ToLowerInvariant() -split "-", 2)[1]
+    if (-not $jobs) { $jobs = "all" }
+
+    Run docker compose exec -T spark-master /opt/spark/bin/spark-submit `
+        --master spark://spark-master:7077 "/opt/workspace/spark_jobs/$JobScript" @dates --jobs $jobs
 }
 
 function Invoke-Lint {
@@ -191,6 +228,15 @@ switch ($Target) {
     "logs"      {
         if ($Service) { Run docker compose logs -f --tail 100 $Service }
         else { Run docker compose logs -f --tail 100 }
+    }
+    { $_ -in @("ingest", "ingest-clients", "ingest-reference", "ingest-hr", "ingest-finance", "ingest-crm-surveys") } {
+        Invoke-Pipeline "bronze/ingest_all.py"
+    }
+    { $_ -in @("transform", "transform-clients", "transform-hr", "transform-surveys", "transform-crm", "transform-finance") } {
+        Invoke-Pipeline "silver/transform_all.py"
+    }
+    { $_ -in @("gold", "gold-finance", "gold-hr", "gold-crm") } {
+        Invoke-Pipeline "gold/gold_all.py"
     }
     "setup"     { Invoke-Setup }
     "data"      { Invoke-Data }

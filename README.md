@@ -221,7 +221,7 @@ uv run --no-project --with ruff ruff format --check .
 
 ### Run CI locally with `make`
 
-The [`Makefile`](./Makefile) mirrors every CI job, so you can reproduce a red pipeline on your laptop before pushing. Security scanners run in Docker, so nothing extra needs installing (Windows: use Git Bash or WSL).
+The [`Makefile`](./Makefile) mirrors every CI job, so you can reproduce a red pipeline on your laptop before pushing. Security scanners run in Docker, so Windows users can run them from PowerShell.
 
 | Command | What it runs |
 | :--- | :--- |
@@ -258,6 +258,20 @@ Extra setup targets for a fresh clone:
 | `java` | Installs Java 17 for `test-host` | not available |
 
 On Linux, set `alias lmake='make -f MakefileL'` once, then use `lmake doctor`. On Windows, install GNU make once with `winget install ezwinports.make`, then open a new terminal. Without make, run the same targets directly with `.\make.ps1 <target>`, using `-Service <name>` instead of `s=<name>` for `logs`. If PowerShell blocks the script, run `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned` once.
+
+### Running the pipeline on Windows
+
+After downloading the dataset and starting the stack, run these commands in order from the repository root. Check that each step succeeds before starting the next.
+
+```powershell
+.\make.ps1 ingest -From 2026-01-01 -To 2026-01-14
+.\make.ps1 transform -From 2026-01-01 -To 2026-01-14
+.\make.ps1 gold -To 2026-01-14
+```
+
+Omitting dates uses the same January 1-14, 2026 range. For one day, use `-Date 2026-01-05`. Gold always rebuilds from all available Silver data and uses the end date for the audit label.
+
+Run `.\make.ps1 help` for all targets, including individual job groups. With GNU make, use `make -f MakefileW` and pass dates as `DATE=...` or `FROM=... TO=...`. For example, `make -f MakefileW ingest-hr DATE=2026-01-05` runs the same job as `.\make.ps1 ingest-hr -Date 2026-01-05`.
 
 ---
 
