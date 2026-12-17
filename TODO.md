@@ -1,28 +1,72 @@
 # TODO
 
-Everything that still needs work, in order, with the file it lives in. Tick a box (`[x]`)
-when it's done and put your name next to what you're working on so two people don't build
-the same thing.
+Everything that still needs work, with the file it lives in. Tick a box (`[x]`) when it's
+done and put your name next to what you're working on so two people don't build the same thing.
 
 Find leftover template markers any time with:
 `grep -rn --exclude-dir=.venv --exclude-dir=data --exclude-dir=lakehouse -E "TODO|NotImplementedError" .`
+
+## Today's order (last day)
+
+Points from `evaluation_presentation_guide_v2.md`: Semester project 50, Day 3 lab 30,
+handover deck 15, class activity / extra work 15 (+10 extra credit).
+
+1. **Gold** (step 2): blocks the dashboard, Gold gate, Slide 7 and the Finance/HR/CRM views
+2. **DAG wiring + gate scripts** (step 4): blocks the Airflow screenshot on Slide 8
+3. **Dashboard: DQ tab first** (step 6): needs only `dq_audit_results`, so it can start now
+4. **200-day run + numbers** (step 7): fills Slides 2–8 with real counts
+5. **Handover deck** (step 11): 15 slides, start the parts that don't need Gold now
+   (Slides 1, 3–6, 10–15)
+6. Docs and cleanup (steps 8–9), as time allows
 
 ## Done
 
 - [x] Bronze: all 10 datasets (`spark_jobs/bronze/`)
 - [x] Silver: clients, projects, FX, invoices, expenses, employees SCD2, timesheets, surveys, crm_events
-- [x] DQ checks: `check_unique_key`, `check_zero_null_eur`, `check_quarantine_ratio`, `check_duplicate_rate`
+- [x] DQ checks: `check_unique_key`, `check_non_empty_partition`, `check_scd2_no_overlaps`,
+      `check_zero_null_eur`, `check_quarantine_ratio`, `check_duplicate_rate` (+ `tests/test_dq_checks.py`)
 - [x] Local runners: `make ingest` / `make transform` (one Spark session for a date range)
 - [x] Skew analysis + Spark UI screenshots for crm_events (`docs/images/`)
+- [x] Docs: architecture §2 storage (Bronze/Silver), §4 tie-breakers, survey quarantine routing;
+      runbook backfill via `make`, row-count differences vs SANITY_CHECKS
+
+## Cross-check against the teacher's Bronze & Silver guides (2026-12-17)
+
+Compared logically with `BRONZE_IMPLEMENTATION_GUIDE.md` and `SILVER_IMPLEMENTATION_GUIDE.md`
+(their code was not run). Counts are from our lakehouse, days 1–14. The guides' numbers match
+the current dataset, unlike `docs/SANITY_CHECKS.md`.
+
+| Table | Ours | Guide | Verdict |
+|---|---:|---:|---|
+| All 10 Bronze tables | identical | e.g. timesheets 36,368, expenses 7,191 | ✅ match |
+| `silver_clients` / `silver_projects` | 300 / 800 | 300 / 800 | ✅ |
+| `silver_fx_rates_daily` | 84, 0 NULL | 84, 0 NULL | ✅ |
+| `silver_invoices` (+ quarantine) | 4,402 (43 orphans), 450 credit notes, 1,335 unpaid, 0 NULL EUR | same | ✅ |
+| `silver_expenses` | 6,552 | 6,552 | ✅ |
+| `silver_survey_answers` (+ quarantine) | 7,422 (38), 61 blank comments | 7,422 (38), 61 | ✅ |
+| `silver_timesheets` (+ quarantine) | 26,711 (6,340) | 26,709–26,711 (6,342) | ✅ guide accepts both; our tie-breaker prefers the valid copy |
+| `silver_survey_responses` | 742 (+4 quarantined `enps_score_out_of_range`) | 746 (out-of-range kept, `enps_category = NULL`) | ⚠️ policy choice: the guide allows "validate consistently". Document it on Slide 4 |
+| `silver_employees_scd2` | 1,204 versions | 1,200 ("0 changes in 14 days") | ⚠️ the data really has 4 changes in days 1–14 (EMP_0496 rate, EMP_0837/0856/1199 department). Ours is correct; re-check the 200-day target **1,399 versions / 113 exits** |
+| `silver_crm_events` | not in the local lakehouse yet | 42,507, VIP_CORP_001 = 19,151 (45.05 %) | ⏳ check after `make transform` |
+
+Logic differences found (no wrong results, but gaps):
+- [ ] **No gate scripts yet**: the guides have `dq_bronze_gate.py` and `dq_silver_gate.py` run by
+      Airflow. Ours: the checks exist, but no script calls them for Bronze, and Silver checks run
+      only inside each job (covered in step 4).
+- [ ] **Bronze missing file** is skipped silently for *every* dataset. The guide fails when a
+      mandatory file is missing (sensor + gate) and deletes the stale partition when a file is
+      re-run but gone (`handle_missing_daily_partition`). The sensor + `dq_bronze_gate` in step 4
+      cover the first part; the stale-partition case is a rare edge.
+- [ ] **`bronze/employee_surveys` doesn't exist before the first wave day** (01-09). The guide
+      creates an empty table on day 1 so readers never hit "path does not exist". Our Silver
+      survey job copes, but the Bronze gate must check the table exists before reading it.
+- [ ] **`ingest_crm_surveys.py`**: the survey file check uses `os.path.exists`, so on `s3a://`
+      paths a missing survey file would crash. Use the Spark file-system check from
+      `ingest_finance.py` (only matters for MinIO).
+- Different but fine: our Bronze keeps every column as text (the guide types some), FX flag is
+  `is_filled` (guide: `is_forward_filled`), SCD2 rebuilds the full history each run.
 
 ## To do
-
-### 1. Remaining DQ checks (`dq/checks.py`)
-- [x] `check_non_empty_partition` (Bronze gate; empty weekend FX is allowed)
-- [x] `check_scd2_no_overlaps` (Silver HR; now also used by `transform_employees_scd2.py`)
-- [x] Remove the "TODO: Implement the full ... DQ rule suite" note at the top of the file
-- [x] Tests: `tests/test_dq_checks.py`
-- Calling them from the Airflow gates is part of step 4.
 
 ### 2. Gold jobs (`spark_jobs/gold/`), independent of each other, can be built in parallel
 Each file currently raises `NotImplementedError`. Each one also needs a test in `tests/`.
@@ -34,29 +78,40 @@ Each file currently raises `NotImplementedError`. Each one also needs a test in 
 - [ ] `build_employee_churn_features.py` → `gold_employee_churn_features`
       (point-in-time ML features, cut at day 17 / wave 1)
 - [ ] Gold DQ checks: keys, no NULLs, sensible KPI ranges (in `dq/checks.py`)
+- [ ] EUR reconciliation for Slide 7: Σ `silver_invoices.amount_eur` = Σ Gold net revenue
 
 ### 3. Local Gold runner
 - [ ] `spark_jobs/gold/gold_all.py` + `make gold` in `Makefile` and `MakefileL`
       (like `ingest_all` / `transform_all`)
 
 ### 4. Airflow DAG (`dags/medallion_daily_dag.py`)
-- [ ] Landing file sensor: check each daily batch file exists (weekend-aware for FX, survey waves)
-- [ ] Bronze: replace `EmptyOperator` placeholders with real `spark-submit` tasks
-- [ ] `dq_bronze_gate`: mandatory daily partitions are non-empty
+- [ ] `sense_landing_files`: the 3 full-load files + 5 mandatory daily files; `fx_rates` only on
+      weekdays (`date -d "$DS" +%u`); never require `employee_surveys`
+- [ ] Bronze: replace the 4 `EmptyOperator` placeholders with real `spark-submit` tasks
+- [ ] `spark_jobs/bronze/dq_bronze_gate.py`: `check_non_empty_partition` on the 5 mandatory
+      daily tables + `fx_rates` (`allow_weekends_empty=True`) + not-null metadata; skip surveys
+      if the table doesn't exist yet; write audit + `enforce_dq_gate`
 - [ ] Silver: replace placeholders with real tasks, in dependency order
-      (clients → crm_events; projects + fx → invoices_expenses; employees → timesheets; surveys)
-- [ ] `dq_silver_gate`: SCD2 no-overlap, zero NULL EUR amounts, quarantine ratio
+      (Wave A: clients, projects, employees SCD2, fx → Wave B: timesheets, invoices_expenses,
+      crm_events, surveys)
+- [ ] `spark_jobs/silver/dq_silver_gate.py`: SCD2 no-overlap, zero NULL EUR, unique keys,
+      quarantine ratio across all Silver tables
 - [ ] Gold: parallel tasks for the 5 marts
 - [ ] `dq_gold_gate`: Gold schemas, primary keys, KPI sanity bounds
 - [ ] `refresh_reporting_layer`: check the Gold tables exist (or refresh a cache)
-- [ ] Retries, execution timeouts, failure callback logging
+- [ ] Each `spark-submit` with `--conf spark.cores.max=1 --conf spark.executor.memory=512m`
+      so parallel tasks don't wait for the 2-core worker
+- [ ] `end_date=datetime(2026, 9, 27)` so the DAG can't schedule dates without data
+- [x] Retries, execution timeouts, failure callback (already in `default_args`)
 - [ ] Update the module docstring (it still says "TODO placeholders")
 
 ### 5. Idempotency & backfill test (in Airflow)
-- [ ] Run the same `batch_date` twice (e.g. `2026-01-05`) → identical row counts in bronze,
-      silver, silver_quarantine, gold and `dq_audit_results`
+- [ ] Run the same `batch_date` twice (a weekday `2026-01-05` and a Saturday `2026-01-03`)
+      → identical row counts in bronze, silver, silver_quarantine, gold and `dq_audit_results`
 - [ ] Backfill the 14-day slice, then all 200 days
-- [ ] Decide how to handle the 70-day holdout speed (Airflow vs `make` runners)
+- [ ] **70-day holdout** (`2026-07-20` to `2026-09-27`, 400 files): download it once the teacher
+      releases it (only data up to 07-19 is local now) and replay it (Slide 8)
+- [ ] Decide how to handle the holdout speed (Airflow vs `make` runners)
 
 ### 6. Reporting (`reporting/app.py`), fill in the 4 existing tabs
 The file, tabs and DuckDB helpers (`reporting/db.py`) already exist; each tab still shows a
@@ -70,36 +125,72 @@ The file, tabs and DuckDB helpers (`reporting/db.py`) already exist; each tab st
 - [ ] **CRM client engagement**: events by tier & event_type, VIP_CORP_001 share,
       API latency, critical ticket trends
 
-### 7. Full run on all 200 days (`2026-01-01` to `2026-07-19`)
-- [ ] Check the numbers make sense (e.g. the timesheet termination rule fires at least sometimes)
+### 7. Full run on all 200 days (`2026-01-01` to `2026-07-19`) and check against the guide
+- [ ] Bronze: employees 240,000 · timesheets 507,382 · fx_rates 852 · invoices 62,480 ·
+      expenses 101,491 · crm_events 601,497 · employee_surveys 2,059
+- [ ] `silver_employees_scd2`: 1,399 versions, 1,200 employees, 113 exits from 2026-02-24,
+      0 overlaps (we may get a few more versions; see the cross-check above)
+- [ ] `silver_quarantine/timesheets`: 4,035 rows with `post_termination` (proves the rule fires)
+- [ ] `silver_fx_rates_daily`: 1,200 rows, 0 NULL · `silver_crm_events`: 601,497 rows
 
 ### 8. Documentation
 - [ ] `docs/architecture.md`
   - [ ] §1 diagram: all 10 Bronze tables, Silver + quarantine, 5 Gold marts, DQ gates, Airflow, reporting
-  - [ ] §2 storage & partitioning table (Silver and Gold rows still TODO)
-  - [ ] §4 tie-breaker table: `expenses` and `employee_surveys` rows
-  - [ ] §6 DQ & quarantine: list every hard/soft check
+  - [ ] §2 storage & partitioning table: Gold row
+  - [ ] §6 DQ & quarantine: finish the table (Bronze gate, FX, invoices/expenses, SCD2, Gold)
   - [ ] §7 orchestration & reporting design
 - [ ] `docs/runbook.md`
-  - [ ] §4 14-day and 200-day backfill commands, how long they took
+  - [ ] §4 Airflow backfill command, 14-day and 200-day timings
   - [ ] §5 idempotency proof (commands + row counts from step 5)
-  - [ ] §7 troubleshooting: issues we hit (weekend FX, Spark cores, Delta snapshot partitions…)
-  - [ ] Add the `make ingest` / `make transform` / `make gold` commands
-- [ ] `README.md`: replace the template's "TODO skeletons" / "Student Deliverables" text with
-      what we actually built + a quickstart
+- [ ] `README.md`: describe the finished project + quickstart (the layout part is done)
 
 ### 9. Cleanup
 - [ ] Remove stale "TODO (Student Deliverable)" docstrings from implemented Bronze jobs:
       `ingest_hr.py`, `ingest_crm_surveys.py`, `ingest_reference.py`
 - [ ] Windows: `MakefileW` / `make.ps1` have no ingest/transform/gold targets (add or document)
-- [ ] `make ci` passes (lint, tests, gitleaks, semgrep, trivy)
+- [ ] `make ci` passes (lint, tests, gitleaks, semgrep, trivy); screenshot the green run for Slide 8
 
 ### 10. Bonus (+10)
 - [ ] Churn model on `gold_employee_churn_features` (ROC-AUC + feature importances)
-      **or** sentiment analysis on survey comments, shown in the HR dashboard
+      **or** sentiment analysis on survey comments, shown in the HR dashboard (Slide 9)
+
+### 11. Handover deck (15 pts, async: no live presentation)
+Template: `student_handover_presentation_template.pptx`, 15 slides. Every slide must make sense
+without anyone explaining it: real numbers, labelled screenshots, and the **slide notes** filled in.
+Replace every `[INSERT …]` and `[X.XX]`. No secrets (`.env`, R2 keys) in any screenshot.
+
+Part A: semester lakehouse
+- [ ] Slide 1: team name, members + owned modules, repo URL **@ final commit SHA / tag**,
+      Colab link, versions (Spark 3.5.5 / Delta 3.3.0 / Airflow 2.10.5; Colab Spark 4.3.0)
+- [ ] Slide 2: summary KPI cards (data scope, 5 Gold / 4 views, VIP speed-up, Day 3 MAE/RMSE) + index
+- [ ] Slide 3: architecture diagram (R2 manifest → Bronze → Silver → Gold, Airflow, quarantine
+      side-path, holdout flow) + Bronze metadata columns + idempotent replay proof
+- [ ] Slide 4: DQ table with **our** valid/quarantine counts per dataset (cross-check table above)
+- [ ] Slide 5: SCD2 (versions, exits, no overlaps), FX spine (84 / 1,200 rows), tie-breaker rules
+- [ ] Slide 6: VIP_CORP_001 skew: before/after Spark UI screenshots (`docs/images/`), speed-up ×
+- [ ] Slide 7: Gold lineage/star diagram, row counts, EUR reconciliation, the 4 views
+- [ ] Slide 8: green Airflow DAG screenshot (dev + holdout), green CI + pytest screenshot
+- [ ] Slide 9: bonus work, or clearly "Not attempted"
+
+Part B: Day 3 Demand Forecasting Lab (`Demand Forecasting Lab.ipynb`, Colab, 30 pts on its own)
+- [ ] Notebook finished and executed: Milestones 1–3 + `predictions_val`
+      (`Product_Code`, `Demand`, `Prediction`) with December 2016 MAE and RMSE
+- [ ] Slide 10: business problem (1-month lead time) + Colab setup and schema
+- [ ] Slide 11: at least 1 EDA chart + monthly target `(Product_Code, Year, Month) → sum(Demand)`
+- [ ] Slide 12: ≥ 2 window/lag features + the no-leakage timeline (only months ≤ t−1)
+- [ ] Slide 13: chronological train/test split diagram + `VectorAssembler` + `GBTRegressor`
+      pipeline + baseline MAE/RMSE
+- [ ] Slide 14: tuning table, feature-importance chart, December 2016 `predictions_val`
+      MAE/RMSE + worst errors; state clearly that the test split ≠ the Dec 2016 holdout
+
+Closing
+- [ ] Slide 15: "who did what" table for every member, backed by `git shortlog -sn --all`,
+      commit hashes / PR links, or a written reason why Git can't show it (e.g. Colab work)
+- [ ] Export `.pptx` (+ optional PDF) and commit it to the repo / upload with the notebook
 
 ## Notes
 
-- `docs/SANITY_CHECKS.md` row counts are from an older dataset: don't use them as expected values.
+- `docs/SANITY_CHECKS.md` row counts are from an older dataset. Use the teacher's Bronze/Silver
+  guide numbers (table above) instead: they match our data.
 - The job order lives in two places, the runners (`ingest_all`, `transform_all`, `gold_all`) and the
   Airflow DAG. When you add a job or dependency, update both. The DAG is the source of truth.
