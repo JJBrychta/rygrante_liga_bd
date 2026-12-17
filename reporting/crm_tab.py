@@ -43,7 +43,9 @@ def render_crm_tab() -> None:
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Events", f"{kpis['total_events']:,}")
     c2.metric("Active clients", kpis["active_clients"])
-    c3.metric(f"{VIP_CLIENT_ID} share", f"{kpis['vip_share_pct']:.1f} %")
+    c3.metric(
+        "VIP share", f"{kpis['vip_share_pct']:.1f} %", help=f"Share of events from {VIP_CLIENT_ID}"
+    )
     latency = kpis["avg_api_latency_ms"]
     c4.metric("Avg API latency", "n/a" if latency is None else f"{latency:.0f} ms")
     c5.metric("Critical tickets", f"{kpis['critical_tickets']:,}")
