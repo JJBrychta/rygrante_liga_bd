@@ -1,16 +1,15 @@
-"""Bronze ingestion skeleton for HR domain (`employees` CSV and `timesheets` Parquet).
+"""Bronze ingestion for the HR domain (`employees` CSV and `timesheets` Parquet).
 
-TODO (Student Deliverable):
-1. Read daily Hive-partitioned files for `batch_date`:
-   - `<landing_root>/employees/date=<batch_date>/part-000.csv`
-   - `<landing_root>/timesheets/date=<batch_date>/part-000.parquet`
-2. Preserve raw values with zero lossy transformations.
-3. Append `_batch_date`, `_ingested_at`, `_source_file`.
-4. Write idempotently partitioned by `_batch_date` (replace only `batch_date`
-   via `replaceWhere` or Delta `delete` + `append`) to `bronze/employees` and
-   `bronze/timesheets`.
+- `employees`: explicit raw schema (`EMPLOYEES_RAW_SCHEMA`), every column as a string, so
+  dates, rates and flags stay exactly as delivered.
+- `timesheets`: Parquet keeps the types it was written with; no casting.
+- Standardized technical metadata (`_batch_date`, `_ingested_at`, `_source_file`).
+- Idempotent Delta write: tables are partitioned by `_batch_date` and only the
+  `batch_date` partition is replaced (`replaceWhere`).
 
-Reference: `docs/STUDENT_ASSIGNMENT.md` (Sections 3.2, 4.2.A) and `docs/SANITY_CHECKS.md`.
+Daily source files for one `batch_date`:
+- `<landing_root>/employees/date=<batch_date>/part-000.csv`     (full daily snapshot)
+- `<landing_root>/timesheets/date=<batch_date>/part-000.parquet`
 """
 
 from __future__ import annotations

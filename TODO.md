@@ -151,7 +151,7 @@ The file, tabs and DuckDB helpers (`reporting/db.py`) already exist; each tab st
 - [ ] `README.md`: describe the finished project + quickstart (the layout part is done)
 
 ### 9. Cleanup
-- [ ] Remove stale "TODO (Student Deliverable)" docstrings from implemented Bronze jobs:
+- [x] Remove stale "TODO (Student Deliverable)" docstrings from implemented Bronze jobs:
       `ingest_hr.py`, `ingest_crm_surveys.py`, `ingest_reference.py`
 - [ ] Windows: `MakefileW` / `make.ps1` have no ingest/transform/gold targets (add or document)
 - [ ] `make ci` passes (lint, tests, gitleaks, semgrep, trivy); screenshot the green run for Slide 8
