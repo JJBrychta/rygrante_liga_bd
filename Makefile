@@ -150,3 +150,23 @@ transform-crm: ## Silver clients (full) + crm_events (daily, broadcast join for 
 
 transform-finance: ## Silver projects + FX (full) and invoices + expenses (daily)
 	$(TRANSFORM) --jobs finance
+
+##@ Gold marts (run the matching transform first)
+# Each Gold job rebuilds its whole table from Silver, so there is no date range:
+# it runs once, labelled with TO (the last processed day).
+
+GOLD := $(SUBMIT) /opt/workspace/spark_jobs/gold/gold_all.py --batch-date $(TO)
+
+.PHONY: gold gold-finance gold-hr gold-crm
+
+gold: ## Build ALL 5 Gold marts in one Spark session (TO=last processed day)
+	$(GOLD) --jobs all
+
+gold-finance: ## Gold project profitability + department finance
+	$(GOLD) --jobs finance
+
+gold-hr: ## Gold HR eNPS analytics + churn ML features
+	$(GOLD) --jobs hr
+
+gold-crm: ## Gold client engagement
+	$(GOLD) --jobs crm
