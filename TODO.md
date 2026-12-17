@@ -97,9 +97,11 @@ All 5 implemented with tests in `tests/test_gold.py`.
 - [ ] `spark_jobs/bronze/dq_bronze_gate.py`: `check_non_empty_partition` on the 5 mandatory
       daily tables + `fx_rates` (`allow_weekends_empty=True`) + not-null metadata; skip surveys
       if the table doesn't exist yet; write audit + `enforce_dq_gate`
-- [ ] Silver: replace placeholders with real tasks, in dependency order
+- [x] Silver: replace placeholders with real tasks, in dependency order
       (Wave A: clients, projects, employees SCD2, fx → Wave B: timesheets, invoices_expenses,
-      crm_events, surveys)
+      crm_events, surveys). Edges: SCD2 → timesheets, projects + fx → invoices_expenses,
+      clients → crm_events; surveys reads only Bronze, so it starts right after the Bronze gate.
+      DAG parses in Airflow; not yet run
 - [ ] `spark_jobs/silver/dq_silver_gate.py`: SCD2 no-overlap, zero NULL EUR, unique keys,
       quarantine ratio across all Silver tables
 - [ ] Gold: parallel tasks for the 5 marts

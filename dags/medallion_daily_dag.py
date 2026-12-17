@@ -1,10 +1,9 @@
 """Parameterized daily Medallion Lakehouse DAG skeleton.
 
 Wired: all 5 Bronze ingest tasks (`clients`, `reference`, `hr`, `finance`, `crm_surveys`)
-and the reference `clients` Silver transform.
+and all 8 Silver transforms, in dependency order.
 Still `EmptyOperator` TODO placeholders matching the dependency graph in
-`docs/STUDENT_ASSIGNMENT.md` (Section 4.4): the other Silver transforms, DQ gates,
-Gold marts, and reporting refresh.
+`docs/STUDENT_ASSIGNMENT.md` (Section 4.4): DQ gates, Gold marts, and reporting refresh.
 """
 
 from __future__ import annotations
@@ -119,19 +118,76 @@ with DAG(
                 '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
             ),
         )
-        # TODO: Replace placeholders with actual Silver PySpark tasks.
-        transform_employees_scd2_todo = EmptyOperator(task_id="transform_employees_scd2_todo")
-        transform_fx_rates_todo = EmptyOperator(task_id="transform_fx_rates_todo")
+        # Full rebuild of the project dimension (budget_eur cast, invalid rows quarantined).
+        transform_projects = BashOperator(
+            task_id="transform_projects",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                "/opt/workspace/spark_jobs/silver/transform_projects.py "
+                '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+            ),
+        )
+        # Full rebuild of the SCD2 history from all Bronze employee snapshots up to `ds`.
+        transform_employees_scd2 = BashOperator(
+            task_id="transform_employees_scd2",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                "/opt/workspace/spark_jobs/silver/transform_employees_scd2.py "
+                '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+            ),
+        )
+        # Full rebuild of the daily FX calendar (days without rates forward-filled).
+        transform_fx_rates = BashOperator(
+            task_id="transform_fx_rates",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                "/opt/workspace/spark_jobs/silver/transform_fx_rates.py "
+                '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+            ),
+        )
 
-        # Facts & Surveys (depend on conformed dimensions / FX rates)
-        transform_timesheets_todo = EmptyOperator(task_id="transform_timesheets_todo")
-        transform_invoices_expenses_todo = EmptyOperator(task_id="transform_invoices_expenses_todo")
-        transform_crm_events_todo = EmptyOperator(task_id="transform_crm_events_todo")
-        transform_surveys_todo = EmptyOperator(task_id="transform_surveys_todo")
+        # Facts & Surveys (depend on conformed dimensions / FX rates); each replaces only
+        # its own `_batch_date` partition in Silver and Silver quarantine.
+        transform_timesheets = BashOperator(
+            task_id="transform_timesheets",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                "/opt/workspace/spark_jobs/silver/transform_timesheets.py "
+                '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+            ),
+        )
+        transform_invoices_expenses = BashOperator(
+            task_id="transform_invoices_expenses",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                "/opt/workspace/spark_jobs/silver/transform_invoices_expenses.py "
+                '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+            ),
+        )
+        # Broadcast join against silver_clients is the default (skew on VIP_CORP_001).
+        transform_crm_events = BashOperator(
+            task_id="transform_crm_events",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                "/opt/workspace/spark_jobs/silver/transform_crm_events.py "
+                '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+            ),
+        )
+        # Reads only Bronze (employee_surveys + survey_questions); no Silver dependency.
+        transform_surveys = BashOperator(
+            task_id="transform_surveys",
+            bash_command=(
+                'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
+                "/opt/workspace/spark_jobs/silver/transform_surveys.py "
+                '--batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+            ),
+        )
 
-        transform_employees_scd2_todo >> transform_timesheets_todo
-        transform_fx_rates_todo >> transform_invoices_expenses_todo
-        transform_clients >> transform_crm_events_todo
+        # timesheets checks hours against the SCD2 history; invoices need projects (orphan
+        # check) and FX (EUR conversion); crm_events joins silver_clients.
+        transform_employees_scd2 >> transform_timesheets
+        [transform_projects, transform_fx_rates] >> transform_invoices_expenses
+        transform_clients >> transform_crm_events
 
     # TODO: Wire Silver DQ gate (SCD2 no-overlap, zero NULL EUR amounts, quarantine warn ratio).
     dq_silver_gate = EmptyOperator(task_id="dq_silver_gate")
