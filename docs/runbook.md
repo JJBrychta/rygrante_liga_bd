@@ -105,6 +105,18 @@ docker compose exec airflow-scheduler airflow dags trigger medallion_daily_pipel
 # docker compose exec airflow-scheduler airflow dags backfill ...
 ```
 
+### Verified Airflow run (2026-07-19)
+
+With all Bronze, Silver and Gold tasks wired (DQ gate tasks still placeholders), the whole DAG was run for one day on 2026-12-17, on top of the 200-day `make` backfill:
+
+```bash
+docker compose exec airflow-scheduler airflow dags test medallion_daily_pipeline 2026-07-19
+```
+
+- All 22 tasks succeeded on the first try in 368 s; the run is saved as `manual__2026-07-19T00:00:00+00:00` (state `success`) and shows in the Airflow Grid view.
+- `airflow dags test` runs the tasks one after another without the scheduler, so the DAG can stay paused. Unpausing it instead lets the `@daily` schedule create a run for the latest interval, which has no landing data and fails.
+- Pick the **last loaded day** for a one-off run. `clients`, `projects`, `fx_rates` and `employees_scd2` are rebuilt in full up to `{{ ds }}`, and Gold is rebuilt from them, so running an earlier day (e.g. `2026-01-05`) on a 200-day lakehouse shrinks those tables to that day's history.
+
 On Windows, use the [PowerShell commands](../README.md#running-the-pipeline-on-windows) or replace `make` with `make -f MakefileW` in the examples below.
 
 Until the DAG is fully wired, backfills run directly with Spark through the Makefile. `make ingest` and `make transform` start one Spark session and loop over the date range inside it, which is much faster than one `spark-submit` per job and day. `make gold` runs once at the end: every Gold mart is rebuilt in full from Silver, and `TO` / `DATE` only labels its DQ audit rows:
@@ -180,7 +192,21 @@ Each run replaces the report for that date. Keep a copy of the JSON files with t
 
 Exit code 0 means every requested date passed. A comparison failure returns 1. A pipeline error stops execution and leaves the current report marked `incomplete` with any completed first snapshot. Check the Spark logs before retrying.
 
-Equal counts establish row-count stability only. They cannot detect a duplicate that replaces a different row. Airflow orchestration still needs a separate replay once the DAG is wired.
+Equal counts establish row-count stability only. They cannot detect a duplicate that replaces a different row.
+
+**Airflow replay of 2026-07-19.** The Airflow run in §4 processed `2026-07-19` a second time (the first time was `make ingest/transform/gold`). Every count was identical before and after, so the re-run duplicated nothing:
+
+| Table | Rows (before = after) |
+| --- | ---: |
+| `bronze/timesheets` · `bronze/crm_events` | 507,382 · 601,497 |
+| `silver_employees_scd2` · `silver_fx_rates_daily` | 1,399 · 1,200 |
+| `silver_timesheets` · `silver_invoices` · `silver_crm_events` | 370,596 · 61,832 · 601,497 |
+| `silver_quarantine/timesheets` | 90,710 |
+| Gold: project_profitability · department_finance · client_engagement · hr_enps_analytics · churn_features | 5,600 · 294 · 188,326 · 173 · 1,200 |
+| Gold net revenue (EUR) | 354,424,354.96 |
+| `dq_audit_results` FAIL rows | 0 |
+
+This covers one weekday run through Airflow; the weekday + Saturday replay with `verify_idempotency.py` above is still pending.
 
 **Verification status.** Actual Spark counts for both dates are pending. The automated tests exercise the verifier with simulated pipeline outputs.
 
