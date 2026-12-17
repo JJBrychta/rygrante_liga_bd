@@ -50,7 +50,7 @@ the current dataset, unlike `docs/SANITY_CHECKS.md`.
 | `silver_timesheets` (+ quarantine) | 26,711 (6,340) | 26,709–26,711 (6,342) | ✅ guide accepts both; our tie-breaker prefers the valid copy |
 | `silver_survey_responses` | 742 (+4 quarantined `enps_score_out_of_range`) | 746 (out-of-range kept, `enps_category = NULL`) | ⚠️ policy choice: the guide allows "validate consistently". Document it on Slide 4 |
 | `silver_employees_scd2` | 1,204 versions | 1,200 ("0 changes in 14 days") | ⚠️ the data really has 4 changes in days 1–14 (EMP_0496 rate, EMP_0837/0856/1199 department). Ours is correct; re-check the 200-day target **1,399 versions / 113 exits** |
-| `silver_crm_events` | not in the local lakehouse yet | 42,507, VIP_CORP_001 = 19,151 (45.05 %) | ⏳ check after `make transform` |
+| `silver_crm_events` | 42,507, VIP_CORP_001 = 19,151 (45.05 %) | 42,507, VIP_CORP_001 = 19,151 (45.05 %) | ✅ |
 
 Logic differences found (no wrong results, but gaps):
 - [ ] **No gate scripts yet**: the guides have `dq_bronze_gate.py` and `dq_silver_gate.py` run by
