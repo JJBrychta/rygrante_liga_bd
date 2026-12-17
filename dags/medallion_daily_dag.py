@@ -1,12 +1,17 @@
 """Parameterized daily Medallion Lakehouse DAG skeleton.
 
-Wired: all 5 Bronze ingest tasks (`clients`, `reference`, `hr`, `finance`, `crm_surveys`),
-all 8 Silver transforms in dependency order, and the 5 Gold marts in parallel. Every Spark
-task uses the shared `SPARK_SUBMIT` prefix (1 core / 512 MB per job); the schedule ends on
-2026-09-27, the last day of landing data.
-Still `EmptyOperator` TODO placeholders matching the dependency graph in
-`docs/STUDENT_ASSIGNMENT.md` (Section 4.4): the Bronze/Silver/Gold DQ gate tasks and
-the reporting refresh.
+Fully wired, following the dependency graph in `docs/STUDENT_ASSIGNMENT.md` (Section 4.4):
+
+sense_landing_files -> 5 Bronze ingests -> dq_bronze_gate -> 8 Silver transforms (in
+dependency order) -> dq_silver_gate -> 5 Gold marts (parallel) -> dq_gold_gate ->
+refresh_reporting_layer
+
+- The sensor fails when a mandatory landing file for `{{ ds }}` is missing (FX on weekdays
+  only, surveys never required).
+- Each gate (`spark_jobs/*/dq_*_gate.py`) writes its checks to `dq_audit_results` and
+  fails the task on a failed ERROR check, which stops everything downstream.
+- Every Spark task uses the shared `SPARK_SUBMIT` prefix (1 core / 512 MB per job); the
+  schedule ends on 2026-09-27, the last day of landing data.
 """
 
 from __future__ import annotations
@@ -16,7 +21,6 @@ from datetime import datetime, timedelta
 
 from airflow import DAG
 from airflow.operators.bash import BashOperator
-from airflow.operators.empty import EmptyOperator
 from airflow.utils.task_group import TaskGroup
 
 logger = logging.getLogger(__name__)
@@ -52,11 +56,56 @@ SPARK_SUBMIT = (
     'spark-submit --master "${SPARK_MASTER_URL:-spark://spark-master:7077}" '
     "--conf spark.cores.max=1 --conf spark.executor.memory=512m "
 )
+GATE_ARGS = ' --batch-date "{{ ds }}" --run-id "{{ run_id }}"'
+
+# Landing files that must exist before Bronze starts (paths under LANDING_ROOT).
+# `employee_surveys` is never required: it only arrives on survey wave days.
+LANDING_FULL_LOAD = [
+    "clients/clients.csv",
+    "projects/projects.csv",
+    "survey_questions/survey_questions.json",
+]
+LANDING_DAILY = [
+    "employees/date={{ ds }}/part-000.csv",
+    "timesheets/date={{ ds }}/part-000.parquet",
+    "invoices/date={{ ds }}/part-000.jsonl",
+    "expenses/date={{ ds }}/part-000.csv",
+    "crm_events/date={{ ds }}/part-000.jsonl",
+]
+LANDING_WEEKDAY_ONLY = "fx_rates/date={{ ds }}/part-000.json"  # no FX rates on weekends
+
+# Fails (listing every missing file) instead of letting Bronze skip a missing drop.
+# `%u` is the ISO weekday: 1 = Monday ... 6 = Saturday, 7 = Sunday.
+SENSE_LANDING_FILES = (
+    'L="${LANDING_ROOT:-/opt/workspace/data/landing}"; missing=0; '
+    f"for f in {' '.join(LANDING_FULL_LOAD + LANDING_DAILY)}; do "
+    '[ -f "$L/$f" ] || { echo "Missing landing file: $L/$f"; missing=1; }; done; '
+    "if [ \"{{ macros.ds_format(ds, '%Y-%m-%d', '%u') }}\" -le 5 ]; then "
+    f'[ -f "$L/{LANDING_WEEKDAY_ONLY}" ] || '
+    f'{{ echo "Missing landing file: $L/{LANDING_WEEKDAY_ONLY}"; missing=1; }}; fi; '
+    '[ "$missing" -eq 0 ] && echo "All landing files present for {{ ds }}"; exit "$missing"'
+)
+
+GOLD_MARTS = [
+    "gold_project_profitability",
+    "gold_department_finance",
+    "gold_client_engagement",
+    "gold_hr_enps_analytics",
+    "gold_employee_churn_features",
+]
+# The Streamlit app reads Gold through DuckDB `delta_scan` on every page load, so there is
+# no cache to rebuild: this task only verifies every mart is a readable Delta table.
+CHECK_REPORTING_TABLES = (
+    'G="${LAKEHOUSE_ROOT:-/opt/workspace/lakehouse}/gold"; missing=0; '
+    f"for t in {' '.join(GOLD_MARTS)}; do "
+    '[ -d "$G/$t/_delta_log" ] || { echo "Gold mart not readable: $G/$t"; missing=1; }; done; '
+    '[ "$missing" -eq 0 ] && echo "All 5 Gold marts ready for reporting"; exit "$missing"'
+)
 
 
 with DAG(
     dag_id="medallion_daily_pipeline",
-    description="Parameterized daily Medallion Lakehouse pipeline (starter scaffold)",
+    description="Daily Medallion Lakehouse pipeline: landing -> Bronze -> Silver -> Gold",
     default_args=DEFAULT_ARGS,
     schedule="@daily",
     start_date=datetime(2026, 1, 1),
@@ -67,15 +116,9 @@ with DAG(
     max_active_runs=1,
     tags=["lakehouse", "medallion", "spark"],
 ) as dag:
-    # TODO (Student Deliverable): Extend landing file checks to validate daily batch
-    # partitions for `employees`, `timesheets`, `invoices`, `expenses`, `crm_events`,
-    # and weekday-only `fx_rates` (skipping Saturdays/Sundays).
     sense_landing_files = BashOperator(
         task_id="sense_landing_files",
-        bash_command=(
-            'test -f "${LANDING_ROOT:-/opt/workspace/data/landing}/clients/clients.csv" '
-            '|| { echo "Missing clients.csv in LANDING_ROOT"; exit 1; }'
-        ),
+        bash_command=SENSE_LANDING_FILES,
     )
 
     with TaskGroup(group_id="bronze_ingest") as bronze_ingest:
@@ -119,8 +162,13 @@ with DAG(
             ),
         )
 
-    # TODO: Wire Bronze DQ gate validating mandatory daily partitions & row counts.
-    dq_bronze_gate = EmptyOperator(task_id="dq_bronze_gate")
+    # Non-empty daily partitions (fx_rates: weekdays only), non-empty full loads, metadata.
+    dq_bronze_gate = BashOperator(
+        task_id="dq_bronze_gate",
+        bash_command=SPARK_SUBMIT
+        + "/opt/workspace/spark_jobs/bronze/dq_bronze_gate.py"
+        + GATE_ARGS,
+    )
 
     with TaskGroup(group_id="silver_transform") as silver_transform:
         # Dimensions & FX rates
@@ -195,8 +243,13 @@ with DAG(
         [transform_projects, transform_fx_rates] >> transform_invoices_expenses
         transform_clients >> transform_crm_events
 
-    # TODO: Wire Silver DQ gate (SCD2 no-overlap, zero NULL EUR amounts, quarantine warn ratio).
-    dq_silver_gate = EmptyOperator(task_id="dq_silver_gate")
+    # SCD2 no-overlap, unique keys, zero NULL EUR, FX for the day, quarantine ratio (WARN).
+    dq_silver_gate = BashOperator(
+        task_id="dq_silver_gate",
+        bash_command=SPARK_SUBMIT
+        + "/opt/workspace/spark_jobs/silver/dq_silver_gate.py"
+        + GATE_ARGS,
+    )
 
     with TaskGroup(group_id="gold_marts") as gold_marts:
         # The 5 marts are independent of each other, so they run in parallel. Each one
@@ -239,11 +292,16 @@ with DAG(
             ),
         )
 
-    # TODO: Wire Gold DQ gate validating Gold mart schemas, primary keys & KPI sanity bounds.
-    dq_gold_gate = EmptyOperator(task_id="dq_gold_gate")
+    # Gold mart schemas, primary keys and KPI sanity bounds, across all 5 marts.
+    dq_gold_gate = BashOperator(
+        task_id="dq_gold_gate",
+        bash_command=SPARK_SUBMIT + "/opt/workspace/spark_jobs/gold/dq_gold_gate.py" + GATE_ARGS,
+    )
 
-    # TODO: Implement reporting cache/view refresh or verification check if applicable.
-    refresh_reporting_layer = EmptyOperator(task_id="refresh_reporting_layer")
+    refresh_reporting_layer = BashOperator(
+        task_id="refresh_reporting_layer",
+        bash_command=CHECK_REPORTING_TABLES,
+    )
 
     (
         sense_landing_files

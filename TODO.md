@@ -12,8 +12,8 @@ Points from `evaluation_presentation_guide_v2.md`: Semester project 50, Day 3 la
 handover deck 15, class activity / extra work 15 (+10 extra credit).
 
 1. ~~**Gold** (step 2)~~ ✅ done: unblocks the dashboard, Gold gate, Slide 7 and the Finance/HR/CRM views
-2. **DAG wiring + gate scripts** (step 4): all tasks wired and a green run exists
-   (`manual__2026-07-19`, screenshot it for Slide 8); gate scripts and sensor still open
+2. ~~**DAG wiring + gate scripts** (step 4)~~ ✅ done: DAG fully wired (sensor, 3 gates,
+   reporting check) with a green run `manual__2026-07-19`; screenshot it for Slide 8
 3. **Dashboard: DQ tab first** (step 6): needs only `dq_audit_results`, so it can start now
 4. ~~**200-day run + numbers** (step 7)~~ ✅ done: real counts for Slides 2–8 are in `docs/runbook.md` §4
 5. **Handover deck** (step 11): 15 slides, start the parts that don't need Gold now
@@ -54,16 +54,16 @@ the current dataset, unlike `docs/SANITY_CHECKS.md`.
 | `silver_crm_events` | 42,507, VIP_CORP_001 = 19,151 (45.05 %) | 42,507, VIP_CORP_001 = 19,151 (45.05 %) | ✅ |
 
 Logic differences found (no wrong results, but gaps):
-- [ ] **No gate scripts yet**: the guides have `dq_bronze_gate.py` and `dq_silver_gate.py` run by
-      Airflow. Ours: the checks exist, but no script calls them for Bronze, and Silver checks run
-      only inside each job (covered in step 4).
+- [x] **No gate scripts yet**: done. `dq_bronze_gate.py`, `dq_silver_gate.py` and
+      `dq_gold_gate.py` run as Airflow tasks after each layer (step 4).
 - [ ] **Bronze missing file** is skipped silently for *every* dataset. The guide fails when a
       mandatory file is missing (sensor + gate) and deletes the stale partition when a file is
-      re-run but gone (`handle_missing_daily_partition`). The sensor + `dq_bronze_gate` in step 4
-      cover the first part; the stale-partition case is a rare edge.
-- [ ] **`bronze/employee_surveys` doesn't exist before the first wave day** (01-09). The guide
+      re-run but gone (`handle_missing_daily_partition`). The sensor + `dq_bronze_gate` now
+      cover the first part (a missing daily file fails the run); the stale-partition case is
+      still open, a rare edge.
+- [x] **`bronze/employee_surveys` doesn't exist before the first wave day** (01-09). The guide
       creates an empty table on day 1 so readers never hit "path does not exist". Our Silver
-      survey job copes, but the Bronze gate must check the table exists before reading it.
+      survey job copes, and `dq_bronze_gate` skips the table until it exists.
 - [ ] **`ingest_crm_surveys.py`**: the survey file check uses `os.path.exists`, so on `s3a://`
       paths a missing survey file would crash. Use the Spark file-system check from
       `ingest_finance.py` (only matters for MinIO).
@@ -91,31 +91,33 @@ All 5 implemented with tests in `tests/test_gold.py`.
       (like `ingest_all` / `transform_all`)
 
 ### 4. Airflow DAG (`dags/medallion_daily_dag.py`)
-- [ ] `sense_landing_files`: the 3 full-load files + 5 mandatory daily files; `fx_rates` only on
-      weekdays (`date -d "$DS" +%u`); never require `employee_surveys`
+- [x] `sense_landing_files`: the 3 full-load files + 5 mandatory daily files; `fx_rates` only on
+      weekdays (Airflow `macros.ds_format(ds, ..., '%u')`); never require `employee_surveys`.
+      Tested: Friday passes, Sunday passes without FX, 2026-07-20 fails listing 6 files
 - [x] Bronze: replace the 4 `EmptyOperator` placeholders with real `spark-submit` tasks
       (green in the Airflow run for 2026-07-19, see runbook §4)
-- [ ] `spark_jobs/bronze/dq_bronze_gate.py`: `check_non_empty_partition` on the 5 mandatory
+- [x] `spark_jobs/bronze/dq_bronze_gate.py`: `check_non_empty_partition` on the 5 mandatory
       daily tables + `fx_rates` (`allow_weekends_empty=True`) + not-null metadata; skip surveys
-      if the table doesn't exist yet; write audit + `enforce_dq_gate`
+      if the table doesn't exist yet; write audit + `enforce_dq_gate` (also: full loads not empty)
 - [x] Silver: replace placeholders with real tasks, in dependency order
       (Wave A: clients, projects, employees SCD2, fx → Wave B: timesheets, invoices_expenses,
       crm_events, surveys). Edges: SCD2 → timesheets, projects + fx → invoices_expenses,
       clients → crm_events; surveys reads only Bronze, so it starts right after the Bronze gate.
       Green in the Airflow run for 2026-07-19
-- [ ] `spark_jobs/silver/dq_silver_gate.py`: SCD2 no-overlap, zero NULL EUR, unique keys,
-      quarantine ratio across all Silver tables
+- [x] `spark_jobs/silver/dq_silver_gate.py`: SCD2 no-overlap, zero NULL EUR, unique keys,
+      quarantine ratio across all Silver tables (also: FX rate for the day, non-empty facts)
 - [x] Gold: parallel tasks for the 5 marts (each runs its own DQ checks before writing;
       green in the Airflow run for 2026-07-19)
-- [ ] `dq_gold_gate`: Gold schemas, primary keys, KPI sanity bounds
-- [ ] `refresh_reporting_layer`: check the Gold tables exist (or refresh a cache)
+- [x] `dq_gold_gate` (`spark_jobs/gold/dq_gold_gate.py`): Gold schemas, primary keys, KPI
+      sanity bounds, non-empty marts
+- [x] `refresh_reporting_layer`: check the Gold tables exist (Streamlit reads Gold live via
+      DuckDB, so there is no cache to refresh)
 - [x] Each `spark-submit` with `--conf spark.cores.max=1 --conf spark.executor.memory=512m`
       so parallel tasks don't wait for the 2-core worker (shared `SPARK_SUBMIT` prefix in the DAG)
 - [x] `end_date=datetime(2026, 9, 27)` so the DAG can't schedule dates without data
       (Airflow now shows `next_dagrun = None`)
 - [x] Retries, execution timeouts, failure callback (already in `default_args`)
-- [x] Update the module docstring (kept current with each wiring step; update again when the
-      gates are wired)
+- [x] Update the module docstring (now describes the fully wired DAG)
 - [x] First full DAG run: `airflow dags test medallion_daily_pipeline 2026-07-19`, all 22 tasks
       green in 368 s (gates still placeholders, sensor only checks `clients.csv`)
 
@@ -157,9 +159,8 @@ Timings and full results are in `docs/runbook.md` §4.
 - [ ] `docs/architecture.md`
   - [ ] §1 diagram: all 10 Bronze tables, Silver + quarantine, 5 Gold marts, DQ gates, Airflow, reporting
   - [x] §2 storage & partitioning table: Gold row
-  - [ ] §6 DQ & quarantine: finish the table (Bronze gate, FX, invoices/expenses, SCD2);
-        surveys and Gold are done
-  - [ ] §7 orchestration & reporting design
+  - [x] §6 DQ & quarantine: table finished (Silver jobs, Bronze/Silver/Gold gates, Gold jobs)
+  - [x] §7 orchestration & reporting design
 - [ ] `docs/runbook.md`
   - [ ] §4 Airflow backfill command, 14-day and 200-day timings (200-day `make` timings done)
   - [ ] §5 idempotency proof (commands + row counts from step 5)

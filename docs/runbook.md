@@ -107,13 +107,14 @@ docker compose exec airflow-scheduler airflow dags trigger medallion_daily_pipel
 
 ### Verified Airflow run (2026-07-19)
 
-With all Bronze, Silver and Gold tasks wired (DQ gate tasks still placeholders), the whole DAG was run for one day on 2026-12-17, on top of the 200-day `make` backfill:
+The whole DAG was run for one day on 2026-12-17, on top of the 200-day `make` backfill:
 
 ```bash
 docker compose exec airflow-scheduler airflow dags test medallion_daily_pipeline 2026-07-19
 ```
 
-- All 22 tasks succeeded on the first try in 368 s; the run is saved as `manual__2026-07-19T00:00:00+00:00` (state `success`) and shows in the Airflow Grid view.
+- First run (gates still placeholders): all 22 tasks succeeded on the first try in 368 s; the run is saved as `manual__2026-07-19T00:00:00+00:00` (state `success`) and shows in the Airflow Grid view.
+- Fully wired DAG (landing sensor, real Bronze/Silver/Gold gates, reporting check, 1 core / 512 MB per Spark job): all 22 tasks green in 580 s. The gates ran 29 Bronze, 25 Silver and 33 Gold checks with no failure; the only WARN is the expected timesheet quarantine ratio.
 - `airflow dags test` runs the tasks one after another without the scheduler, so the DAG can stay paused. Unpausing it instead lets the `@daily` schedule create a run for the latest interval, which has no landing data and fails.
 - Pick the **last loaded day** for a one-off run. `clients`, `projects`, `fx_rates` and `employees_scd2` are rebuilt in full up to `{{ ds }}`, and Gold is rebuilt from them, so running an earlier day (e.g. `2026-01-05`) on a 200-day lakehouse shrinks those tables to that day's history.
 
