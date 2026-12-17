@@ -105,20 +105,23 @@ docker compose exec airflow-scheduler airflow dags trigger medallion_daily_pipel
 # docker compose exec airflow-scheduler airflow dags backfill ...
 ```
 
-Until the DAG is fully wired, backfills run directly with Spark through the Makefile. `make ingest` and `make transform` start one Spark session and loop over the date range inside it, which is much faster than one `spark-submit` per job and day:
+Until the DAG is fully wired, backfills run directly with Spark through the Makefile. `make ingest` and `make transform` start one Spark session and loop over the date range inside it, which is much faster than one `spark-submit` per job and day. `make gold` runs once at the end: every Gold mart is rebuilt in full from Silver, and `TO` / `DATE` only labels its DQ audit rows:
 
 ```bash
 # Verified 14-day slice (2026-01-01 .. 2026-01-14)
 make ingest FROM=2026-01-01 TO=2026-01-14
 make transform FROM=2026-01-01 TO=2026-01-14
+make gold TO=2026-01-14
 
 # Full 200-day development backfill (2026-01-01 .. 2026-07-19)
 make ingest FROM=2026-01-01 TO=2026-07-19
 make transform FROM=2026-01-01 TO=2026-07-19
+make gold TO=2026-07-19
 
 # A single day (e.g. a re-run or the next holdout day 2026-07-20)
 make ingest DATE=2026-07-20
 make transform DATE=2026-07-20
+make gold DATE=2026-07-20
 ```
 
 Every job writes idempotently per `_batch_date`, so any range can be re-run and new holdout days (`2026-07-20` .. `2026-09-27`) can be processed incrementally with the same commands.

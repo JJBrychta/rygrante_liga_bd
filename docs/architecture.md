@@ -32,7 +32,7 @@ flowchart LR
 | **Silver (Daily Facts)** | `lakehouse/silver/<table>` | `_batch_date` | `silver_timesheets`, `silver_invoices`, `silver_expenses`, `silver_crm_events`, `silver_survey_responses`, `silver_survey_answers`: `overwrite` + `replaceWhere` for the batch day |
 | **Silver (Full Rebuild)** | `lakehouse/silver/<table>` | None | `silver_clients`, `silver_projects`, `silver_fx_rates_daily`, `silver_employees_scd2`: full `overwrite` on every run (dimensions, the forward-filled FX calendar and the SCD2 history are rebuilt from Bronze) |
 | **Silver Quarantine** | `lakehouse/silver_quarantine/<table>` | `_batch_date` | Daily facts and `projects`: `overwrite` + `replaceWhere` for the batch day. `employees` and `fx_rates`: full `overwrite`, rebuilt together with their full-rebuild Silver table. `clients`: Delta `delete` of the `_batch_date` + `append` |
-| **Gold** | `lakehouse/gold/<table>` | <!-- TODO --> | <!-- TODO --> |
+| **Gold** | `lakehouse/gold/<table>` | None | `gold_project_profitability`, `gold_department_finance`, `gold_client_engagement`, `gold_hr_enps_analytics`, `gold_employee_churn_features`: full `overwrite` (+ `overwriteSchema`) rebuilt from current Silver on every run, stamped with `_gold_updated_at`. The DQ gate runs first, so a failed hard check leaves the previous mart in place |
 | **DQ Audit** | `lakehouse/dq/dq_audit_results` | `batch_date` | Delete `(batch_date, layer, table_name)` + append |
 
 ---
@@ -108,13 +108,25 @@ docker compose exec -T spark-master /opt/spark/bin/spark-submit --master spark:/
 | Silver | `silver_survey_responses` | `unique_survey_id` | `ERROR` | No duplicate `survey_id` after dedup | Fail task |
 | Silver | `silver_survey_answers` | `quarantine_ratio_le_8pct` | WARN | Quarantined answers / all answers in the batch > 8 % | Warn and continue |
 | Silver | `silver_survey_answers` | `missing_written_comment` | WARN | `written_answer` is NULL or blank (flagged as `has_written_comment = false`, not an error) | Warn and continue |
+| Gold | `gold_project_profitability` | `unique_project_id_year_month` | `ERROR` | One row per `(project_id, year_month)` | Fail task, previous mart kept |
+| Gold | `gold_project_profitability` | `not_null_hourly_rate_eur` | `ERROR` | Every timesheet hour is priced with the SCD2 rate valid on `work_date` | Fail task, previous mart kept |
+| Gold | `gold_project_profitability` | `net_revenue_reconciles_silver` | `ERROR` | Gold net revenue (EUR) = Silver invoices total, tolerance 0.01 | Fail task, previous mart kept |
+| Gold | `gold_department_finance` | `unique_department_category_year_month` | `ERROR` | One row per `(department, category, year_month)` | Fail task, previous mart kept |
+| Gold | `gold_department_finance` | `in_range_total_expense_eur` | `ERROR` | `total_expense_eur >= 0` | Fail task, previous mart kept |
+| Gold | `gold_client_engagement` | `unique_client_id_client_tier_event_type_event_date` | `ERROR` | One row per `(client_id, client_tier, event_type, event_date)` | Fail task, previous mart kept |
+| Gold | `gold_client_engagement` | `not_null_client_tier` | `ERROR` | Every event matches a client tier | Fail task, previous mart kept |
+| Gold | `gold_client_engagement` | `in_range_event_count`, `in_range_avg_api_latency_ms` | `ERROR` | `event_count >= 1`, `avg_api_latency_ms >= 0` | Fail task, previous mart kept |
+| Gold | `gold_hr_enps_analytics` | `unique_department_seniority_level_work_mode_survey_wave` | `ERROR` | One row per `(department, seniority_level, work_mode, survey_wave)` | Fail task, previous mart kept |
+| Gold | `gold_hr_enps_analytics` | `in_range_enps_score` | `ERROR` | `enps_score` within `[-100, 100]` | Fail task, previous mart kept |
+| Gold | `gold_employee_churn_features` | `unique_emp_id` | `ERROR` | One row per `emp_id` | Fail task, previous mart kept |
+| Gold | `gold_employee_churn_features` | `not_null_compa_ratio`, `in_range_compa_ratio` | `ERROR` | `compa_ratio` not NULL and within `[0.01, 100]` | Fail task, previous mart kept |
 | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> |
 
 ### Survey quarantine routing
 
 Surveys are validated on two levels. A response (`silver_survey_responses`) is quarantined to `silver_quarantine/survey_responses` when it is a duplicate `survey_id` (also across earlier batches), has a missing key or timestamp, or has an `enps_score` that is missing or outside `0–10`. After `explode()` and the join with `survey_questions`, each answer is checked against its own `[scale_min, scale_max]`; only the invalid answer goes to `silver_quarantine/survey_answers`, so one bad answer does not reject the other nine. A response rejected *only* for its eNPS still contributes its valid `Q02`–`Q10` answers, so `silver_survey_answers` can hold answers whose `survey_id` is not in `silver_survey_responses` (4 surveys in the 14-day slice: 742 valid responses vs. 746 surveys with valid answers).
 
-For Gold, eNPS metrics (`respondent_count`, `enps_score`) come from `silver_survey_responses`, and driver averages come from `silver_survey_answers` joined to `silver_employees_scd2` on `emp_id`. Answers are not inner-joined to responses, which would drop the driver answers of eNPS-rejected surveys.
+In Gold, `gold_hr_enps_analytics` takes eNPS metrics (`respondent_count`, `enps_score`) from `silver_survey_responses`, enriched with the respondent's SCD2 attributes valid on the submission date. Driver averages (`Q02`–`Q10`) come from `silver_survey_answers` inner-joined to those responses on `survey_id`, so each group and wave averages only answers from valid responses. The driver answers of eNPS-rejected surveys (about 40 of 7,422 answer rows in the 14-day slice) are left out on purpose: drivers and eNPS then describe the same respondents. `gold_employee_churn_features` uses the same join for its wave-1 driver features.
 
 ---
 

@@ -38,10 +38,10 @@ spark-lakehouse-starter/
 │   ├── common/spark_session.py   # Shared Delta/S3A SparkSession builder & path helpers
 │   ├── bronze/                   # Bronze ingestion for all 10 datasets + `ingest_all.py` runner
 │   ├── silver/                   # Silver transforms (SCD2, FX forward-fill, quarantine, skew join) + `transform_all.py` runner
-│   └── gold/                     # TODO skeletons for the 5 Gold marts
+│   └── gold/                     # 5 Gold marts with DQ gates + `gold_all.py` runner
 ├── dq/
 │   ├── framework.py              # `DQCheckResult`, `dq_audit_results` Delta writer, gate runner
-│   └── checks.py                 # Reusable DQ checks (unique key, non-empty partition, SCD2 overlaps, NULL EUR, quarantine & duplicate rate)
+│   └── checks.py                 # Reusable DQ checks (unique key, non-empty partition, SCD2 overlaps, NULL EUR, quarantine & duplicate rate, in-range, reconciliation)
 ├── reporting/
 │   ├── db.py                     # DuckDB `delta_scan` helper
 │   └── app.py                    # Streamlit Home status page + 4 TODO view tabs
