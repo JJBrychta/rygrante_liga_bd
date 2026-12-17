@@ -73,6 +73,12 @@ def _render_enps(df) -> tuple[str, str]:
 def _render_attrition(df, dimension: str, label: str) -> None:
     st.markdown("#### Attrition")
     attrition = attrition_by(df, dimension)
+    rates = attrition[["voluntary_attrition_rate", "involuntary_attrition_rate"]]
+    if rates.fillna(0).eq(0).all().all():
+        st.info(
+            "No employee has left in the loaded period yet, so attrition and churn are 0 % "
+            "(the first exits in the dataset are on 2026-02-24)."
+        )
     long = attrition.melt(
         id_vars=[dimension, "headcount"],
         value_vars=["voluntary_attrition_rate", "involuntary_attrition_rate"],
