@@ -32,7 +32,7 @@ flowchart LR
 | **Silver (Daily Facts)** | `lakehouse/silver/<table>` | `_batch_date` | `silver_timesheets`, `silver_invoices`, `silver_expenses`, `silver_crm_events`, `silver_survey_responses`, `silver_survey_answers`: `overwrite` + `replaceWhere` for the batch day |
 | **Silver (Full Rebuild)** | `lakehouse/silver/<table>` | None | `silver_clients`, `silver_projects`, `silver_fx_rates_daily`, `silver_employees_scd2`: full `overwrite` on every run (dimensions, the forward-filled FX calendar and the SCD2 history are rebuilt from Bronze) |
 | **Silver Quarantine** | `lakehouse/silver_quarantine/<table>` | `_batch_date` | Daily facts and `projects`: `overwrite` + `replaceWhere` for the batch day. `employees` and `fx_rates`: full `overwrite`, rebuilt together with their full-rebuild Silver table. `clients`: Delta `delete` of the `_batch_date` + `append` |
-| **Gold** | `lakehouse/gold/<table>` | <!-- TODO --> | <!-- TODO --> |
+| **Gold** | `lakehouse/gold/<table>` | None | `gold_project_profitability`, `gold_department_finance`, `gold_client_engagement`, `gold_hr_enps_analytics`, `gold_employee_churn_features`: full `overwrite` (+ `overwriteSchema`) rebuilt from current Silver on every run, stamped with `_gold_updated_at`. The DQ gate runs first, so a failed hard check leaves the previous mart in place |
 | **DQ Audit** | `lakehouse/dq/dq_audit_results` | `batch_date` | Delete `(batch_date, layer, table_name)` + append |
 
 ---
