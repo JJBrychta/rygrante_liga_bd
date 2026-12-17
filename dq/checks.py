@@ -298,3 +298,61 @@ def check_reconciliation(
         table_name=table_name,
         severity=severity,
     )
+
+
+def check_required_columns(
+    df: DataFrame,
+    required_columns: Sequence[str],
+    *,
+    run_id: str,
+    batch_date: str | date,
+    layer: str,
+    table_name: str,
+    severity: str = "ERROR",
+) -> DQCheckResult:
+    """Verify the table still has every column downstream readers depend on (schema check).
+
+    `failed_count` is the number of missing columns; `total_count` the number required.
+    Extra columns are allowed.
+    """
+    missing = [column for column in required_columns if column not in df.columns]
+    return _result(
+        "required_columns",
+        bool(missing),
+        len(missing),
+        len(required_columns),
+        run_id=run_id,
+        batch_date=batch_date,
+        layer=layer,
+        table_name=table_name,
+        severity=severity,
+    )
+
+
+def check_min_row_count(
+    df: DataFrame,
+    *,
+    min_rows: int = 1,
+    run_id: str,
+    batch_date: str | date,
+    layer: str,
+    table_name: str,
+    severity: str = "ERROR",
+) -> DQCheckResult:
+    """Verify a whole table has at least `min_rows` rows (e.g. a full-load or Gold table).
+
+    `total_count` is the row count; `failed_count` is 1 when it is below `min_rows`.
+    """
+    row_count = df.count()
+    failed = row_count < min_rows
+    return _result(
+        f"min_row_count_{min_rows}",
+        failed,
+        int(failed),
+        row_count,
+        run_id=run_id,
+        batch_date=batch_date,
+        layer=layer,
+        table_name=table_name,
+        severity=severity,
+    )

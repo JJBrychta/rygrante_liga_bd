@@ -98,7 +98,7 @@ docker compose exec -T spark-master /opt/spark/bin/spark-submit --master spark:/
 
 ## 6. Data Quality & Quarantine Architecture
 
-<!-- TODO: List all Hard (`severity = ERROR`) and Soft (`severity = WARN`) checks implemented across Bronze, Silver, and Gold, along with quarantine routing rules and threshold justifications. -->
+Checks run at two points. Each Silver and Gold job checks its own output before writing (layer `silver` / `gold` in `dq_audit_results`), so a bad batch never replaces good data. Then a **gate task** after each layer re-reads the persisted tables of the whole layer (layer `bronze`, `silver_gate`, `gold_gate`) and stops the DAG before the next layer starts. `ERROR` checks fail the task via `enforce_dq_gate`; `WARN` checks are only logged and audited. Every result, PASS or not, is written to `dq/dq_audit_results` first, so a failed gate is always visible in the audit table and the DQ dashboard.
 
 | Layer | Table | Check Name | Severity | Rule / Threshold | Action on Failure |
 | :--- | :--- | :--- | :---: | :--- | :--- |
@@ -120,7 +120,24 @@ docker compose exec -T spark-master /opt/spark/bin/spark-submit --master spark:/
 | Gold | `gold_hr_enps_analytics` | `in_range_enps_score` | `ERROR` | `enps_score` within `[-100, 100]` | Fail task, previous mart kept |
 | Gold | `gold_employee_churn_features` | `unique_emp_id` | `ERROR` | One row per `emp_id` | Fail task, previous mart kept |
 | Gold | `gold_employee_churn_features` | `not_null_compa_ratio`, `in_range_compa_ratio` | `ERROR` | `compa_ratio` not NULL and within `[0.01, 100]` | Fail task, previous mart kept |
-| <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> | <!-- TODO --> |
+| Silver | `silver_employees_scd2` | `unique_emp_id_valid_from`, `scd2_no_overlaps` | `ERROR` | One version per `(emp_id, valid_from)`; half-open intervals never overlap | Fail task, previous history kept |
+| Silver | `silver_fx_rates_daily` | `not_null_rate` | `ERROR` | Every calendar day has a rate after forward-fill | Fail task |
+| Silver | `silver_invoices`, `silver_expenses` | `zero_null_amount_eur`, `unique_inv_id` / `unique_exp_id` | `ERROR` | No NULL EUR amount after FX conversion; unique business key in the batch | Fail task |
+| Silver | `silver_invoices`, `silver_expenses` | `quarantine_ratio` | WARN | Quarantined / all rows in the batch > 8 % | Warn and continue |
+| Silver | `silver_expenses` | `duplicate_rate` | WARN | Removed duplicates / raw rows > 10 % | Warn and continue |
+| Silver | `silver_crm_events` | `skew_share_VIP_CORP_001_le_40pct` | WARN | VIP_CORP_001 share of the day's events > 40 % (documents the skew, ~45 % daily) | Warn and continue |
+| Bronze gate | 5 mandatory daily tables | `non_empty_partition` | `ERROR` | `employees`, `timesheets`, `invoices`, `expenses`, `crm_events` have rows for `batch_date` | Fail `dq_bronze_gate`, Silver does not start |
+| Bronze gate | `fx_rates` | `non_empty_partition` (weekends allowed) | `ERROR` | Rows for `batch_date` on weekdays; an empty Saturday/Sunday passes | Fail `dq_bronze_gate` |
+| Bronze gate | `clients`, `projects`, `survey_questions` | `min_row_count_1` | `ERROR` | The full-load snapshot is not empty | Fail `dq_bronze_gate` |
+| Bronze gate | all Bronze tables | `not_null__ingested_at`, `not_null__source_file` | `ERROR` | Metadata never NULL in the `batch_date` partition (`employee_surveys` only once the table exists) | Fail `dq_bronze_gate` |
+| Silver gate | all 10 Silver tables | `unique_<business key>` | `ERROR` | Business key unique across the **whole** table, so re-runs and late duplicates never double-count | Fail `dq_silver_gate`, Gold does not start |
+| Silver gate | `silver_employees_scd2` | `scd2_no_overlaps` | `ERROR` | No overlapping versions (would price an hour twice in Gold) | Fail `dq_silver_gate` |
+| Silver gate | `silver_fx_rates_daily` | `non_empty_partition`, `not_null_rate` | `ERROR` | A non-NULL rate exists for `batch_date` | Fail `dq_silver_gate` |
+| Silver gate | `silver_invoices`, `silver_expenses` | `zero_null_amount_eur` | `ERROR` | No NULL EUR amount in the batch partition | Fail `dq_silver_gate` |
+| Silver gate | timesheets, invoices, expenses, crm_events | `non_empty_partition` | `ERROR` | Each daily fact table has rows for `batch_date` | Fail `dq_silver_gate` |
+| Silver gate | 6 daily tables with quarantine | `quarantine_ratio` | WARN | Quarantined / all rows in the batch > 8 % (timesheets is ~19 % every day by design of the data) | Warn and continue |
+| Gold gate | all 5 marts | `required_columns`, `min_row_count_1`, `unique_<grain>` | `ERROR` | Every column the dashboard reads is present; mart not empty; grain unique | Fail `dq_gold_gate`, reporting check does not run |
+| Gold gate | all 5 marts | `in_range_<kpi>` | `ERROR` | KPI sanity bounds, e.g. `enps_score` in `[-100, 100]`, attrition rates in `[0, 100]`, `billable_utilization_pct` in `[0, 200]`, `churned_within_quarter` in `{0, 1}`, counts and EUR costs ≥ 0 (NULLs allowed) | Fail `dq_gold_gate` |
 
 ### Survey quarantine routing
 
@@ -132,4 +149,29 @@ In Gold, `gold_hr_enps_analytics` takes eNPS metrics (`respondent_count`, `enps_
 
 ## 7. Orchestration & Reporting Layer Design
 
-<!-- TODO: Summarize your Airflow DAG schedule, task dependencies, retry/timeout policies, Gold mart refresh pattern, and how DuckDB reads Delta tables in Streamlit. -->
+**DAG:** `medallion_daily_pipeline` (`dags/medallion_daily_dag.py`), one run per `batch_date` (`{{ ds }}`).
+
+```text
+sense_landing_files
+  -> bronze_ingest   (5 tasks in parallel: clients, reference, hr, finance, crm_surveys)
+  -> dq_bronze_gate
+  -> silver_transform (clients, projects, employees_scd2, fx_rates, surveys start in parallel;
+                       employees_scd2 -> timesheets, projects + fx_rates -> invoices_expenses,
+                       clients -> crm_events)
+  -> dq_silver_gate
+  -> gold_marts      (5 marts in parallel)
+  -> dq_gold_gate
+  -> refresh_reporting_layer
+```
+
+| Setting | Value | Why |
+| :--- | :--- | :--- |
+| Schedule | `@daily` from `2026-01-01` to `2026-09-27` (`end_date`), `catchup=False`, `max_active_runs=1` | One run per day of landing data; `end_date` stops runs for dates without files; one run at a time because full-rebuild tables (SCD2, FX, dimensions, Gold) are rebuilt up to `{{ ds }}` |
+| Retries / timeout | 2 retries, 2 min apart; `execution_timeout` 30 min; `on_failure_callback` logs dag/task/date/run id | Transient Spark or file-system errors recover by themselves; a hung job cannot block the DAG |
+| Spark resources | Every task submits with `spark.cores.max=1`, `spark.executor.memory=512m` (`SPARK_SUBMIT` prefix) | Two jobs fit on the 2-core / 2 GB worker at once, so the parallel Bronze, Silver and Gold tasks really run side by side |
+| Landing sensor | Fails when a full-load file or one of the 5 mandatory daily files is missing; `fx_rates` required on weekdays only (`macros.ds_format(ds, ..., '%u')`); `employee_surveys` never required | Bronze jobs skip a missing file instead of failing, so the sensor is the first line of defence |
+| Gates | `spark_jobs/{bronze,silver,gold}/dq_*_gate.py`, see §6 | Stop the DAG between layers on a failed `ERROR` check |
+
+**Gold refresh pattern:** every Gold task rebuilds its whole mart from current Silver (full `overwrite`, §2), so a Gold run for any day produces the complete marts; `{{ ds }}` only labels the DQ audit rows. Each mart checks itself before writing, and `dq_gold_gate` checks all five together afterwards.
+
+**Reporting layer:** the Streamlit app (`reporting/app.py`) reads the Gold marts and `dq/dq_audit_results` directly from the Delta files with DuckDB: `reporting/db.py` loads the DuckDB `delta` extension and queries `delta_scan('<lakehouse>/gold/<mart>')` on each page load. There is no cache or copy to refresh, so `refresh_reporting_layer` only verifies that all five marts exist as Delta tables (`_delta_log` present) and fails the run otherwise.

@@ -33,15 +33,15 @@ spark-lakehouse-starter/
 │   ├── download_data.sh          # Linux/macOS wrapper (uses uv / python3 / docker)
 │   └── download_data.ps1         # Windows PowerShell wrapper (uses uv / python / docker)
 ├── dags/
-│   └── medallion_daily_dag.py    # Parameterized Airflow DAG (all Bronze, Silver and Gold tasks wired; DQ gates, reporting refresh TODO)
+│   └── medallion_daily_dag.py    # Parameterized Airflow DAG (fully wired: landing sensor, Bronze/Silver/Gold tasks, 3 DQ gates, reporting check)
 ├── spark_jobs/
 │   ├── common/spark_session.py   # Shared Delta/S3A SparkSession builder & path helpers
-│   ├── bronze/                   # Bronze ingestion for all 10 datasets + `ingest_all.py` runner
-│   ├── silver/                   # Silver transforms (SCD2, FX forward-fill, quarantine, skew join) + `transform_all.py` runner
-│   └── gold/                     # 5 Gold marts with DQ gates + `gold_all.py` runner
+│   ├── bronze/                   # Bronze ingestion for all 10 datasets + `ingest_all.py` runner + `dq_bronze_gate.py`
+│   ├── silver/                   # Silver transforms (SCD2, FX forward-fill, quarantine, skew join) + `transform_all.py` runner + `dq_silver_gate.py`
+│   └── gold/                     # 5 Gold marts with DQ gates + `gold_all.py` runner + `dq_gold_gate.py`
 ├── dq/
 │   ├── framework.py              # `DQCheckResult`, `dq_audit_results` Delta writer, gate runner
-│   └── checks.py                 # Reusable DQ checks (unique key, non-empty partition, SCD2 overlaps, NULL EUR, quarantine & duplicate rate, in-range, reconciliation)
+│   └── checks.py                 # Reusable DQ checks (unique key, non-empty partition, SCD2 overlaps, NULL EUR, quarantine & duplicate rate, in-range, reconciliation, required columns, min row count)
 ├── reporting/
 │   ├── db.py                     # DuckDB `delta_scan` helper
 │   └── app.py                    # Streamlit Home status page + 4 TODO view tabs
